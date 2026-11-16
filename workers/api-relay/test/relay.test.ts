@@ -4,7 +4,7 @@ import {
   RELAY_AUTH_HEADER,
   relay,
   upstreamURL,
-} from "../src/index";
+} from "../src/relay";
 
 const ORIGIN = "https://natueve-api-xxxx.a.run.app";
 const SECRET = "0123456789abcdef0123456789abcdef-secret";

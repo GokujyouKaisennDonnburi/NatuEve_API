@@ -253,7 +253,7 @@ govulncheck は別のジョブで `make vulncheck` を実行する（ADR-0048）
 - **末尾スラッシュ**: 末尾スラッシュ違いのパス（例: `/api/v1/events/`）はリダイレクトせず 404 を返す（`RedirectTrailingSlash = false`。ADR-0034）。
 - **中継元の確認から外す経路**: `/health` と `/internal/outbox/process`（`internal/server/router.go` の `newRelayGuard`）。
   新しい経路を外す場合は、秘密ヘッダーに代わる認証が必要（ADR-0034）。
-- **中継用 Worker と API の取り決め**: 秘密ヘッダー名（`X-Relay-Auth`）は `internal/middleware/relay.go` と `workers/api-relay/src/index.ts` に、
+- **中継用 Worker と API の取り決め**: 秘密ヘッダー名（`X-Relay-Auth`）は `internal/middleware/relay.go` と `workers/api-relay/src/relay.ts` に、
   利用者 IP のヘッダー名は `RELAY_CLIENT_IP_HEADER` と `workers/api-relay/wrangler.jsonc` の `CLIENT_IP_HEADER` にある。片方だけ変えると中継が壊れるため、同じ PR で両方変える。
   Worker をローカルで動かす場合は、`workers/api-relay/.dev.vars` に `ORIGIN_URL` と `RELAY_SECRET` を書く（コミットしない）。
 - **認証**: Supabase が発行する JWT を JWKS で検証する想定。実装時は `internal/middleware/` に追加する。
