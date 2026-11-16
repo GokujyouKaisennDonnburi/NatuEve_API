@@ -10,6 +10,12 @@
 export const RELAY_AUTH_HEADER = "X-Relay-Auth";
 
 /**
+ * 転送時に本文を渡さないメソッド。fetch() は GET・HEAD に body（空のストリームを含む）を付けると TypeError を投げる。
+ * workerd は Content-Length 付きの GET・HEAD を受けると body を null にしないことがある（#305）。
+ */
+const METHODS_WITHOUT_BODY = new Set(["GET", "HEAD"]);
+
+/**
  * ローカル開発（wrangler dev）では HTTP で使うため、HTTPS へリダイレクトしないホストかどうかを返す。
  * ループバック（localhost・127.0.0.0/8・[::1]）と、RFC 1918 のプライベート IPv4 を含める。
  * `wrangler dev --ip 0.0.0.0` で LAN 経由（192.168.x.x など）にアクセスした場合、
@@ -69,6 +75,7 @@ export function upstreamURL(requestURL: string, originURL: string): URL {
  * Host は転送先のものになり、秘密ヘッダーと利用者 IP のヘッダーは受けたリクエストの値を使わずに付け直す。
  * CF-Connecting-IP が無い場合、利用者 IP のヘッダーは付けない。
  * リダイレクトは追わずに 3xx をそのまま返し、Cloudflare のキャッシュは使わない。
+ * GET・HEAD の本文は転送しない（METHODS_WITHOUT_BODY）。
  */
 export function relay(
   request: Request,
@@ -92,7 +99,7 @@ export function relay(
   return fetcher(upstreamURL(request.url, env.ORIGIN_URL), {
     method: request.method,
     headers,
-    body: request.body,
+    body: METHODS_WITHOUT_BODY.has(request.method) ? null : request.body,
     redirect: "manual",
     cache: "no-store",
   });
