@@ -1846,6 +1846,121 @@ func TestEventPostgres_Create_ApplicationDeadline(t *testing.T) {
 	}
 }
 
+// TestEventPostgres_ImageOrderAndThumbnail は Create が画像を投稿時の順番で保存し、
+// GetByID がその順番で返すこと、一覧系（ListSummaries / SearchSummaries / ListMySummaries）の
+// ThumbnailObjectKey が先頭の画像のキー（画像が無ければ空文字）になることを検証する（ADR-0056）。
+func TestEventPostgres_ImageOrderAndThumbnail(t *testing.T) {
+	db := requireTestDB(t)
+	repo := NewEventRepository(db)
+
+	profileID := insertTestProfile(t, db)
+	prefix := "events/test/" + uuid.NewString()
+	// SearchSummaries でこのテストのイベントだけに絞り込むためのタイトル。
+	title := "画像順テスト" + uuid.NewString()
+
+	tests := []struct {
+		name          string
+		keys          []string
+		filenames     []string
+		wantThumbnail string
+	}{
+		{
+			name:          "画像なしは空文字",
+			keys:          nil,
+			filenames:     nil,
+			wantThumbnail: "",
+		},
+		{
+			name:          "1枚はその画像",
+			keys:          []string{prefix + "/only.jpg"},
+			filenames:     []string{"only.jpg"},
+			wantThumbnail: prefix + "/only.jpg",
+		},
+		{
+			// id（UUID）の順と投稿順が一致しない並びでも投稿順で返ることを確かめるため、5枚にする。
+			name:          "複数枚は投稿順の先頭",
+			keys:          []string{prefix + "/e.jpg", prefix + "/c.jpg", prefix + "/a.jpg", prefix + "/d.jpg", prefix + "/b.jpg"},
+			filenames:     []string{"e.jpg", "c.jpg", "a.jpg", "d.jpg", "b.jpg"},
+			wantThumbnail: prefix + "/e.jpg",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, err := repo.Create(context.Background(), &model.NewEvent{
+				ProfileID:       profileID.String(),
+				Title:           title,
+				Description:     "説明",
+				Location:        "場所",
+				EventDate:       time.Now(),
+				EndDate:         time.Now().Add(time.Hour),
+				Costs:           []model.EventCostInput{{Category: "参加費", Cost: 500}},
+				ImageObjectKeys: tt.keys,
+				ImageFilenames:  tt.filenames,
+			})
+			if err != nil {
+				t.Fatalf("Create() returned error: %v", err)
+			}
+
+			detail, err := repo.GetByID(context.Background(), resp.ID)
+			if err != nil {
+				t.Fatalf("GetByID() returned error: %v", err)
+			}
+			if len(detail.ImageObjectKeys) != len(tt.keys) || (len(tt.keys) > 0 && !reflect.DeepEqual(detail.ImageObjectKeys, tt.keys)) {
+				t.Errorf("ImageObjectKeys = %v, want %v", detail.ImageObjectKeys, tt.keys)
+			}
+			if len(detail.ImageFilenames) != len(tt.filenames) || (len(tt.filenames) > 0 && !reflect.DeepEqual(detail.ImageFilenames, tt.filenames)) {
+				t.Errorf("ImageFilenames = %v, want %v", detail.ImageFilenames, tt.filenames)
+			}
+
+			total, err := repo.CountSummaries(context.Background())
+			if err != nil {
+				t.Fatalf("CountSummaries() returned error: %v", err)
+			}
+			all, err := repo.ListSummaries(context.Background(), "created_at", "desc", total+10, 0)
+			if err != nil {
+				t.Fatalf("ListSummaries() returned error: %v", err)
+			}
+			summary, ok := findSummaryByID(all, resp.ID)
+			if !ok {
+				t.Fatalf("ListSummaries() result does not contain event %s", resp.ID)
+			}
+			if summary.ThumbnailObjectKey != tt.wantThumbnail {
+				t.Errorf("ListSummaries ThumbnailObjectKey = %q, want %q", summary.ThumbnailObjectKey, tt.wantThumbnail)
+			}
+
+			searched, err := repo.SearchSummaries(context.Background(), model.EventSearchFilter{
+				Keywords: []string{title},
+			}, "created_at", "desc", 100, 0)
+			if err != nil {
+				t.Fatalf("SearchSummaries() returned error: %v", err)
+			}
+			summary, ok = findSummaryByID(searched, resp.ID)
+			if !ok {
+				t.Fatalf("SearchSummaries() result does not contain event %s", resp.ID)
+			}
+			if summary.ThumbnailObjectKey != tt.wantThumbnail {
+				t.Errorf("SearchSummaries ThumbnailObjectKey = %q, want %q", summary.ThumbnailObjectKey, tt.wantThumbnail)
+			}
+
+			mine, err := repo.ListMySummaries(context.Background(), model.MyEventFilter{
+				ProfileID: profileID,
+				Kind:      model.MyEventKindHosted,
+			}, "created_at", "desc", 100, 0)
+			if err != nil {
+				t.Fatalf("ListMySummaries() returned error: %v", err)
+			}
+			summary, ok = findSummaryByID(mine, resp.ID)
+			if !ok {
+				t.Fatalf("ListMySummaries() result does not contain event %s", resp.ID)
+			}
+			if summary.ThumbnailObjectKey != tt.wantThumbnail {
+				t.Errorf("ListMySummaries ThumbnailObjectKey = %q, want %q", summary.ThumbnailObjectKey, tt.wantThumbnail)
+			}
+		})
+	}
+}
+
 // sitemapAllEvents は共有 DB の全イベントを取得する ListSitemapEvents の limit。
 const sitemapAllEvents = math.MaxInt32
 

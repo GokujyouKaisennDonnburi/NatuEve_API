@@ -72,3 +72,4 @@
 | [0053](./0053-r2-presigned-put-content-length-enforcement.md) | R2 の署名付き PUT で Content-Length を強制する | Accepted |
 | [0054](./0054-exclude-cancelled-events-from-lists.md) | 一覧系 API と sitemap で取りやめ済みのイベントを返さない | Accepted（一部 ADR-0055 で置換） |
 | [0055](./0055-cancelled-event-detail-gone.md) | 取りやめ済みのイベントの詳細とレポートは 410 を返す | Accepted |
+| [0056](./0056-event-image-order-and-thumbnail.md) | イベント画像の並び順を保存し、1 枚目を一覧のサムネイルにする | Accepted |

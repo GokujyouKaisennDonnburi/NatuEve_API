@@ -165,6 +165,12 @@ type EventSummary struct {
 	Profile ProfileSummary `json:"profile"`
 	// Tags は紐づくタグの一覧（name 昇順）。タグが無い場合は省略される。
 	Tags []TagResponse `json:"tags,omitempty"`
+	// ThumbnailURL はイベントの1枚目（投稿時の imageObjectKeys の先頭）の画像の表示用の完全URL。
+	// 画像が無い場合・公開ベースURL（R2_PUBLIC_BASE_URL）未設定時は null（ADR-0056）。
+	ThumbnailURL *string `json:"thumbnailUrl" example:"https://assets.natuportal.org/events/a1b2c3d4/photo.jpg" extensions:"x-nullable"`
+	// ThumbnailObjectKey は1枚目の画像のオブジェクトキー。画像が無い場合は空文字。
+	// service 層が ThumbnailURL を組み立てるために使い、レスポンスには含めない。
+	ThumbnailObjectKey string `json:"-"`
 }
 
 // EventListResponse はイベント一覧取得エンドポイントのレスポンス型。

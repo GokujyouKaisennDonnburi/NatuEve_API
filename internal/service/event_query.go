@@ -145,12 +145,24 @@ func (s *EventQueryService) List(ctx context.Context, keywords, tagIDs, statuses
 		}
 	}
 
+	s.setThumbnailURLs(summaries)
+
 	return model.EventListResponse{
 		Events:     summaries,
 		TotalCount: totalCount,
 		Limit:      limit,
 		Offset:     offset,
 	}, nil
+}
+
+// setThumbnailURLs は各 summary の ThumbnailObjectKey から ThumbnailURL を組み立てる。
+// 画像が無い場合・公開ベースURL未設定時は nil にする（ADR-0056）。
+func (s *EventQueryService) setThumbnailURLs(summaries []model.EventSummary) {
+	for i := range summaries {
+		if u := s.urls.URL(summaries[i].ThumbnailObjectKey); u != "" {
+			summaries[i].ThumbnailURL = &u
+		}
+	}
 }
 
 // normalizeKeywords は各キーワードを前後トリムし、空要素を除去する。
@@ -399,6 +411,8 @@ func (s *EventQueryService) ListByProfile(ctx context.Context, profileID uuid.UU
 	if err != nil {
 		return model.MyEventListResponse{}, err
 	}
+
+	s.setThumbnailURLs(summaries)
 
 	return model.MyEventListResponse{
 		Events:     summaries,

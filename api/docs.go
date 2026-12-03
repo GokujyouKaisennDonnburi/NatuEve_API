@@ -2546,6 +2546,12 @@ const docTemplate = `{
                         "$ref": "#/definitions/github_com_GokujyouKaisennDonnburi_NatuEve_API_internal_model.TagResponse"
                     }
                 },
+                "thumbnailUrl": {
+                    "description": "ThumbnailURL はイベントの1枚目（投稿時の imageObjectKeys の先頭）の画像の表示用の完全URL。\n画像が無い場合・公開ベースURL（R2_PUBLIC_BASE_URL）未設定時は null（ADR-0056）。",
+                    "type": "string",
+                    "x-nullable": true,
+                    "example": "https://assets.natuportal.org/events/a1b2c3d4/photo.jpg"
+                },
                 "title": {
                     "description": "Title はイベントタイトル。",
                     "type": "string",

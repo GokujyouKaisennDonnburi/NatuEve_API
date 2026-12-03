@@ -216,6 +216,9 @@ func (r *eventPostgres) ListSummaries(ctx context.Context, sort, order string, l
 	if err := r.attachTagsToSummaries(ctx, summaries); err != nil {
 		return nil, err
 	}
+	if err := r.attachThumbnailsToSummaries(ctx, summaries); err != nil {
+		return nil, err
+	}
 	return summaries, nil
 }
 
@@ -228,12 +231,7 @@ func (r *eventPostgres) attachTagsToSummaries(ctx context.Context, summaries []m
 		return nil
 	}
 
-	placeholders := make([]string, len(summaries))
-	args := make([]any, len(summaries))
-	for i, s := range summaries {
-		placeholders[i] = fmt.Sprintf("$%d", i+1)
-		args[i] = s.ID
-	}
+	placeholders, args := summaryIDPlaceholders(summaries)
 
 	// G201: 埋め込むのは summaries の件数ぶんのプレースホルダ番号($N)のみ。
 	// event_id の実値は args 経由でのみ渡すため SQL インジェクションは発生しない。
@@ -243,7 +241,7 @@ func (r *eventPostgres) attachTagsToSummaries(ctx context.Context, summaries []m
 		FROM event_tags et
 		JOIN tags t ON t.id = et.tag_id
 		WHERE et.event_id IN (%s)
-		ORDER BY t.name ASC`, strings.Join(placeholders, ", "))
+		ORDER BY t.name ASC`, placeholders)
 
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -268,6 +266,62 @@ func (r *eventPostgres) attachTagsToSummaries(ctx context.Context, summaries []m
 		summaries[i].Tags = tagsByEvent[summaries[i].ID]
 	}
 	return nil
+}
+
+// attachThumbnailsToSummaries は summaries の各イベントの1枚目（sort_order 最小）の画像の
+// オブジェクトキーを1クエリで一括取得し、ThumbnailObjectKey に割り当てる（N+1 回避。ADR-0056）。
+// 画像が無いイベントは ThumbnailObjectKey を空文字のままにする。
+func (r *eventPostgres) attachThumbnailsToSummaries(ctx context.Context, summaries []model.EventSummary) error {
+	// 空スライスだと WHERE IN () が構文エラーになるため早期 return する（この判定は消さない）。
+	if len(summaries) == 0 {
+		return nil
+	}
+
+	placeholders, args := summaryIDPlaceholders(summaries)
+
+	// G201: 埋め込むのは summaries の件数ぶんのプレースホルダ番号($N)のみ。
+	// event_id の実値は args 経由でのみ渡すため SQL インジェクションは発生しない。
+	//nolint:gosec // 上記の理由により安全（ユーザー入力は文字列連結しない）
+	query := fmt.Sprintf(`
+		SELECT DISTINCT ON (event_id) event_id, image_objectkey
+		FROM event_images
+		WHERE event_id IN (%s)
+		ORDER BY event_id, sort_order`, placeholders)
+
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("list event thumbnails: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	keyByEvent := make(map[string]string)
+	for rows.Next() {
+		var eventID, key string
+		if err := rows.Scan(&eventID, &key); err != nil {
+			return fmt.Errorf("scan event thumbnail: %w", err)
+		}
+		keyByEvent[eventID] = key
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate event thumbnails: %w", err)
+	}
+
+	for i := range summaries {
+		summaries[i].ThumbnailObjectKey = keyByEvent[summaries[i].ID]
+	}
+	return nil
+}
+
+// summaryIDPlaceholders は summaries の ID を $1 から順に並べたプレースホルダ列（カンマ区切り）と、
+// 対応する引数を返す。summaries は1件以上であることを前提とする。
+func summaryIDPlaceholders(summaries []model.EventSummary) (string, []any) {
+	placeholders := make([]string, len(summaries))
+	args := make([]any, len(summaries))
+	for i, s := range summaries {
+		placeholders[i] = fmt.Sprintf("$%d", i+1)
+		args[i] = s.ID
+	}
+	return strings.Join(placeholders, ", "), args
 }
 
 // CountSummaries は取りやめ済みを除くイベントの件数を返す（ADR-0054）。
@@ -446,6 +500,9 @@ func (r *eventPostgres) SearchSummaries(ctx context.Context, filter model.EventS
 	if err := r.attachTagsToSummaries(ctx, summaries); err != nil {
 		return nil, err
 	}
+	if err := r.attachThumbnailsToSummaries(ctx, summaries); err != nil {
+		return nil, err
+	}
 	return summaries, nil
 }
 
@@ -529,6 +586,9 @@ func (r *eventPostgres) ListMySummaries(ctx context.Context, filter model.MyEven
 		return nil, err
 	}
 	if err := r.attachTagsToSummaries(ctx, summaries); err != nil {
+		return nil, err
+	}
+	if err := r.attachThumbnailsToSummaries(ctx, summaries); err != nil {
 		return nil, err
 	}
 	return summaries, nil
@@ -615,12 +675,13 @@ func (r *eventPostgres) Create(ctx context.Context, e *model.NewEvent) (model.Cr
 	}
 
 	// event_images テーブルへ INSERT する。filename は同順の要素（範囲外は空文字）。
+	// sort_order には ImageObjectKeys の添字を入れる（ADR-0056）。
 	const insertImage = `
-		INSERT INTO event_images (id, event_id, image_objectkey, filename)
-		VALUES (gen_random_uuid(), $1, $2, $3)`
+		INSERT INTO event_images (id, event_id, image_objectkey, filename, sort_order)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4)`
 
 	for i, key := range e.ImageObjectKeys {
-		if _, err := tx.ExecContext(ctx, insertImage, resp.ID, key, filenameAt(e.ImageFilenames, i)); err != nil {
+		if _, err := tx.ExecContext(ctx, insertImage, resp.ID, key, filenameAt(e.ImageFilenames, i), i); err != nil {
 			return model.CreateEventResponse{}, fmt.Errorf("insert event image: %w", err)
 		}
 	}
@@ -936,11 +997,12 @@ func (r *eventPostgres) GetByID(ctx context.Context, id string) (*model.EventRes
 		return nil, fmt.Errorf("iterate items: %w", err)
 	}
 
-	// images（objectkey と filename を同順で取得する）
+	// images（objectkey と filename を投稿時の順番で取得する。ADR-0056）
 	const imageQuery = `
 		SELECT 	image_objectkey, filename
 		FROM 	event_images
-		WHERE 	event_id = $1`
+		WHERE 	event_id = $1
+		ORDER BY sort_order`
 
 	imageRows, err := r.db.QueryContext(ctx, imageQuery, id)
 	if err != nil {
