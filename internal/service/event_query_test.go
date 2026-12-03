@@ -1322,6 +1322,72 @@ func TestEventQueryServiceListByProfile_FilterByKind(t *testing.T) {
 	}
 }
 
+// TestEventQueryService_ThumbnailURL は List と ListByProfile が ThumbnailObjectKey から
+// thumbnailUrl を組み立て、画像が無い場合・公開ベースURL未設定時は nil にすることを検証する（ADR-0056）。
+func TestEventQueryService_ThumbnailURL(t *testing.T) {
+	t.Helper()
+
+	tests := []struct {
+		name    string
+		baseURL string
+		key     string
+		want    *string
+	}{
+		{
+			name:    "画像ありは完全URL",
+			baseURL: "https://assets.example.com/",
+			key:     "events/a/photo.jpg",
+			want:    strPtr("https://assets.example.com/events/a/photo.jpg"),
+		},
+		{
+			name:    "画像なしは nil",
+			baseURL: "https://assets.example.com",
+			key:     "",
+			want:    nil,
+		},
+		{
+			name:    "ベースURL未設定は nil",
+			baseURL: "",
+			key:     "events/a/photo.jpg",
+			want:    nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := &stubEventRepository{
+				results:   []model.EventSummary{{ID: "e1", ThumbnailObjectKey: tt.key}},
+				myResults: []model.EventSummary{{ID: "e1", ThumbnailObjectKey: tt.key}},
+			}
+			svc := NewEventQueryService(stub, tt.baseURL)
+
+			list, err := svc.List(context.Background(), nil, nil, nil, nil, "", "", 0, 0)
+			if err != nil {
+				t.Fatalf("List() 予期しないエラー: %v", err)
+			}
+			if got := list.Events[0].ThumbnailURL; !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("List ThumbnailURL: got %v, want %v", derefString(got), derefString(tt.want))
+			}
+
+			mine, err := svc.ListByProfile(context.Background(), testMyEventProfileID, "hosted", "", "", 0, 0)
+			if err != nil {
+				t.Fatalf("ListByProfile() 予期しないエラー: %v", err)
+			}
+			if got := mine.Events[0].ThumbnailURL; !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("ListByProfile ThumbnailURL: got %v, want %v", derefString(got), derefString(tt.want))
+			}
+		})
+	}
+}
+
+// derefString はエラーメッセージ用に *string を表示できる文字列へ変換する（nil は "<nil>"）。
+func derefString(p *string) string {
+	if p == nil {
+		return "<nil>"
+	}
+	return strconv.Quote(*p)
+}
+
 // TestEventQueryServiceListByProfile_Normalization は limit/offset/sort/order の
 // 正規化結果が repository の ListMySummaries に渡ることを検証する。
 func TestEventQueryServiceListByProfile_Normalization(t *testing.T) {
