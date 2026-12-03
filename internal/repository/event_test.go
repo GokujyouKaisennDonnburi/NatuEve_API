@@ -1847,7 +1847,7 @@ func TestEventPostgres_Create_ApplicationDeadline(t *testing.T) {
 }
 
 // TestEventPostgres_ImageOrderAndThumbnail は Create が画像を投稿時の順番で保存し、
-// GetByID がその順番で返すこと、一覧系（ListSummaries / ListMySummaries）の
+// GetByID がその順番で返すこと、一覧系（ListSummaries / SearchSummaries / ListMySummaries）の
 // ThumbnailObjectKey が先頭の画像のキー（画像が無ければ空文字）になることを検証する（ADR-0056）。
 func TestEventPostgres_ImageOrderAndThumbnail(t *testing.T) {
 	db := requireTestDB(t)
@@ -1855,6 +1855,8 @@ func TestEventPostgres_ImageOrderAndThumbnail(t *testing.T) {
 
 	profileID := insertTestProfile(t, db)
 	prefix := "events/test/" + uuid.NewString()
+	// SearchSummaries でこのテストのイベントだけに絞り込むためのタイトル。
+	title := "画像順テスト" + uuid.NewString()
 
 	tests := []struct {
 		name          string
@@ -1887,7 +1889,7 @@ func TestEventPostgres_ImageOrderAndThumbnail(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			resp, err := repo.Create(context.Background(), &model.NewEvent{
 				ProfileID:       profileID.String(),
-				Title:           "テストイベント",
+				Title:           title,
 				Description:     "説明",
 				Location:        "場所",
 				EventDate:       time.Now(),
@@ -1925,6 +1927,20 @@ func TestEventPostgres_ImageOrderAndThumbnail(t *testing.T) {
 			}
 			if summary.ThumbnailObjectKey != tt.wantThumbnail {
 				t.Errorf("ListSummaries ThumbnailObjectKey = %q, want %q", summary.ThumbnailObjectKey, tt.wantThumbnail)
+			}
+
+			searched, err := repo.SearchSummaries(context.Background(), model.EventSearchFilter{
+				Keywords: []string{title},
+			}, "created_at", "desc", 100, 0)
+			if err != nil {
+				t.Fatalf("SearchSummaries() returned error: %v", err)
+			}
+			summary, ok = findSummaryByID(searched, resp.ID)
+			if !ok {
+				t.Fatalf("SearchSummaries() result does not contain event %s", resp.ID)
+			}
+			if summary.ThumbnailObjectKey != tt.wantThumbnail {
+				t.Errorf("SearchSummaries ThumbnailObjectKey = %q, want %q", summary.ThumbnailObjectKey, tt.wantThumbnail)
 			}
 
 			mine, err := repo.ListMySummaries(context.Background(), model.MyEventFilter{
