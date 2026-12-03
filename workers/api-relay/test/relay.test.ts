@@ -4,7 +4,7 @@ import {
   RELAY_AUTH_HEADER,
   relay,
   upstreamURL,
-} from "../src/index";
+} from "../src/relay";
 
 const ORIGIN = "https://natueve-api-xxxx.a.run.app";
 const SECRET = "0123456789abcdef0123456789abcdef-secret";
@@ -25,6 +25,20 @@ async function run(request: Request) {
   await relay(request, env, fetcher as unknown as typeof fetch);
   const [url, init] = fetcher.mock.calls[0];
   return { url: url as URL, init: init as RequestInit & { headers: Headers } };
+}
+
+/**
+ * body が null でない method のリクエストを作る。workerd は本文付きの GET・HEAD を受けても body を null にしない。
+ * Node の Request は本文付きの GET・HEAD を作れないため、本文付きの POST を作ってから method を差し替える。
+ */
+function requestWithBody(method: string, body: string): Request {
+  const request = new Request("https://natueve-api.natuportal.org/events", {
+    method: "POST",
+    body,
+    headers: { "Content-Type": "application/json" },
+  });
+  Object.defineProperty(request, "method", { value: method });
+  return request;
 }
 
 describe("upstreamURL", () => {
@@ -164,16 +178,79 @@ describe("relay", () => {
     expect(init.method).toBe("PUT");
   });
 
-  it("POST の body が転送される", async () => {
-    const { init } = await run(
-      new Request("https://natueve-api.natuportal.org/events", {
+  describe("本文の転送", () => {
+    const tests: {
+      name: string;
+      method: string;
+      body: string;
+      forwarded: boolean;
+    }[] = [
+      {
+        name: "GET の空の本文は渡さない",
+        method: "GET",
+        body: "",
+        forwarded: false,
+      },
+      {
+        name: "GET の本文は渡さない",
+        method: "GET",
+        body: "abc",
+        forwarded: false,
+      },
+      {
+        name: "HEAD の空の本文は渡さない",
+        method: "HEAD",
+        body: "",
+        forwarded: false,
+      },
+      {
+        name: "HEAD の本文は渡さない",
+        method: "HEAD",
+        body: "abc",
+        forwarded: false,
+      },
+      {
+        name: "POST の本文を転送する",
         method: "POST",
         body: '{"a":1}',
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-    expect(init.method).toBe("POST");
-    expect(await new Response(init.body).text()).toBe('{"a":1}');
+        forwarded: true,
+      },
+      {
+        name: "PUT の本文を転送する",
+        method: "PUT",
+        body: '{"a":1}',
+        forwarded: true,
+      },
+      {
+        name: "PATCH の本文を転送する",
+        method: "PATCH",
+        body: '{"a":1}',
+        forwarded: true,
+      },
+      {
+        name: "DELETE の本文を転送する",
+        method: "DELETE",
+        body: '{"a":1}',
+        forwarded: true,
+      },
+    ];
+
+    for (const tt of tests) {
+      it(tt.name, async () => {
+        const request = requestWithBody(tt.method, tt.body);
+        expect(request.body).not.toBeNull();
+
+        const { url, init } = await run(request);
+        expect(init.method).toBe(tt.method);
+        if (tt.forwarded) {
+          expect(await new Response(init.body).text()).toBe(tt.body);
+        } else {
+          expect(init.body ?? null).toBeNull();
+          // fetch() と同じ検査で、GET・HEAD に本文が付いていると例外になる。
+          expect(() => new Request(url, init)).not.toThrow();
+        }
+      });
+    }
   });
 
   it("利用者が付けた X-Relay-Auth は env の値で上書きされる", async () => {

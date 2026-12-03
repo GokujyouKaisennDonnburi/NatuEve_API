@@ -15,7 +15,7 @@ import (
 )
 
 // RelayAuthHeader は中継用 Worker が秘密値を入れるヘッダー名（ADR-0034）。
-// workers/api-relay/src/index.ts の RELAY_AUTH_HEADER と同じ値にする。
+// workers/api-relay/src/relay.ts の RELAY_AUTH_HEADER と同じ値にする。
 const RelayAuthHeader = "X-Relay-Auth"
 
 // minRelaySecretLen は秘密値の最小の長さ（バイト数）。
