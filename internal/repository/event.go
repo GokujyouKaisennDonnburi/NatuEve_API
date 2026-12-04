@@ -201,7 +201,7 @@ func (r *eventPostgres) ListSummaries(ctx context.Context, sort, order string, l
 	query := fmt.Sprintf(`%s
 		WHERE %s
 		ORDER BY %s
-		LIMIT $1 OFFSET $2`, eventSummarySelect, notCancelledCond, orderByClause(sort, order))
+		LIMIT $1 OFFSET $2`, eventSummarySelect, notCancelledCond, publicOrderByClause(sort, order))
 
 	rows, err := r.db.QueryContext(ctx, query, limit, offset)
 	if err != nil {
@@ -365,6 +365,23 @@ func orderByClause(sort, order string) string {
 	return eventOrderByClauses["created_at:desc"]
 }
 
+// publicEventOrderByClauses は GET /api/v1/events（ListSummaries・SearchSummaries）だけで
+// eventOrderByClauses を置き換える ORDER BY 句（ADR-0057）。
+// event_date:asc は終了していないイベント（end_date >= now()）を event_date 昇順で先に、
+// 終了済み（end_date < now()）を event_date 降順で後に並べる。
+var publicEventOrderByClauses = map[string]string{
+	"event_date:asc": "(e.end_date < now()), CASE WHEN e.end_date >= now() THEN e.event_date END, e.event_date DESC, e.id",
+}
+
+// publicOrderByClause は GET /api/v1/events 用の ORDER BY 句を返す。
+// publicEventOrderByClauses にない組み合わせは orderByClause と同じ句を返す。
+func publicOrderByClause(sort, order string) string {
+	if clause, ok := publicEventOrderByClauses[sort+":"+order]; ok {
+		return clause
+	}
+	return orderByClause(sort, order)
+}
+
 // NormalizeSearchText は照合基準を全角/半角で揃えるため NFKC 正規化する。
 // 全角数字→半角数字、全角英字→半角英字、半角カナ→全角カナ 等を吸収する
 // （ひらがな↔カタカナは対象外）。SQL 側の normalize(col, NFKC) と同一の正規化形を用いることで、
@@ -484,7 +501,7 @@ func (r *eventPostgres) SearchSummaries(ctx context.Context, filter model.EventS
 	query := fmt.Sprintf(`%s
 		WHERE %s AND %s
 		ORDER BY %s
-		LIMIT $%d OFFSET $%d`, eventSummarySelect, notCancelledCond, where, orderByClause(sort, order), limitIdx, offsetIdx)
+		LIMIT $%d OFFSET $%d`, eventSummarySelect, notCancelledCond, where, publicOrderByClause(sort, order), limitIdx, offsetIdx)
 	args = append(args, limit, offset)
 
 	rows, err := r.db.QueryContext(ctx, query, args...)
