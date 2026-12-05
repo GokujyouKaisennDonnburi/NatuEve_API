@@ -87,7 +87,7 @@ func NewEventQueryService(repo repository.EventRepository, publicBaseURL string)
 //     文字を超える、または重複除去後の件数が maxFilterLocations(200) 件を超える場合は
 //     *ValidationError を返す（切り捨てない）。重複除去は NFKC 正規化＋小文字化した値で判定する
 //     （ADR-0028、上限値は ADR-0030）
-//   - hasReports は空要素を除去し、"true" の完全一致以外は *ValidationError を返す。反復指定時は
+//   - hasReports は各要素を前後トリムして空要素を除去し、"true" の完全一致以外は *ValidationError を返す。反復指定時は
 //     すべての値を検証する（ADR-0057）
 //   - limit が 0 以下 → defaultLimit(20)
 //   - limit が maxLimit(100) 超過 → maxLimit(100)
@@ -287,7 +287,7 @@ const hasReportTrue = "true"
 // 空要素（?hasReport= のように値が空）は「未指定」とみなして無視する。normalizeStatuses と
 // 同じ扱いにしている。
 //
-// 値は "true" の完全一致のみ受け付ける。"false"・大文字表記・"1" 等は *ValidationError として
+// 値は前後トリム後に "true" と完全一致するもののみ受け付ける。"false"・大文字表記・"1" 等は *ValidationError として
 // 返す（handler 層が 400 にする）（ADR-0057）。
 func normalizeHasReport(hasReports []string) (bool, error) {
 	hasReport := false

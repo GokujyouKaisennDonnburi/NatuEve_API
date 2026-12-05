@@ -73,7 +73,7 @@ func NewEventHandler(
 //	@Description	"兵庫県"1件で配下の市区町村をすべてカバーできる。全選択の場合は location 自体を
 //	@Description	省略する方が速い。これは推奨であり必須ではない。
 //	@Description	hasReport=true はレポートが投稿されているイベントだけに絞り込む。q・tagId・status・location と
-//	@Description	同時に指定した場合は AND で絞り込む。受け付ける値は true（完全一致）のみで、false・TRUE・1 等は
+//	@Description	同時に指定した場合は AND で絞り込む。受け付ける値は前後の空白を除いて true と完全一致するもののみで、false・TRUE・1 等は
 //	@Description	400 を返す（値が空の hasReport は未指定として無視する）。レポートの有無で絞り込まないときは
 //	@Description	hasReport=false を送らず、パラメータ自体を省略する。
 //	@Description	各イベントの hasReport はレポートの有無を表し、false のときも省略しない。
@@ -99,8 +99,8 @@ func (h *EventHandler) List(c *gin.Context) {
 	// q は反復クエリ(?q=a&q=b)で複数受け取り AND 検索する（正規化は service 層）。
 	// tagId・status・location も反復クエリで複数受け取るが、こちらは OR 検索。不正値・件数超過は
 	// 400 になる（ADR-0020、status は ADR-0027、location は ADR-0028、上限値は ADR-0030）。
-	// hasReport は true だけを受け付ける。反復指定のすべての値を service 層で検証するため
-	// QueryArray で受け取る（ADR-0057）。
+	// hasReport は true だけを受け付ける。QueryArray で受け取り、反復指定のすべての値を service 層が
+	// 検証する（ADR-0057）。
 	keywords := c.QueryArray("q")
 	tagIDs := c.QueryArray("tagId")
 	statuses := c.QueryArray("status")

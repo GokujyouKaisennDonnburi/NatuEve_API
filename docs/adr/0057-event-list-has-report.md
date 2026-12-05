@@ -31,7 +31,7 @@
 2. **パラメータ**: `?hasReport=true`。未指定ならレポートの有無では絞り込まない。
 
 3. **検証**（service 層 `normalizeHasReport`）:
-   - 値は `true` の完全一致のみ受け付ける。`false`・`TRUE`・`1` などは `*ValidationError` → handler が 400 `invalid_request`
+   - 値は前後の空白を除いたうえで `true` と完全一致するもののみ受け付ける（`status` と同じく trim する）。`false`・`TRUE`・`1` などは `*ValidationError` → handler が 400 `invalid_request`
    - trim 後に空の値（`?hasReport=`）は未指定として扱う（`status` / `tagId` と同じ）
    - 反復指定（`?hasReport=true&hasReport=x`）はすべての値を検証する。handler は `c.QueryArray` で受け取る
 
