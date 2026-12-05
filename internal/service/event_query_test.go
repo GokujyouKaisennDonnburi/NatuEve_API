@@ -363,7 +363,7 @@ func TestEventQueryServiceList_Normalization(t *testing.T) {
 			}
 			svc := NewEventQueryService(stub, "")
 
-			got, err := svc.List(context.Background(), nil, nil, nil, nil, tt.inputSort, tt.inputOrder, tt.inputLimit, tt.inputOffset)
+			got, err := svc.List(context.Background(), nil, nil, nil, nil, nil, tt.inputSort, tt.inputOrder, tt.inputLimit, tt.inputOffset)
 
 			if tt.wantErr {
 				if err == nil {
@@ -545,7 +545,7 @@ func TestEventQueryServiceList_Search(t *testing.T) {
 			}
 			svc := NewEventQueryService(stub, "")
 
-			got, err := svc.List(context.Background(), tt.inputKeywords, nil, nil, nil, tt.inputSort, tt.inputOrder, tt.inputLimit, tt.inputOffset)
+			got, err := svc.List(context.Background(), tt.inputKeywords, nil, nil, nil, nil, tt.inputSort, tt.inputOrder, tt.inputLimit, tt.inputOffset)
 
 			if tt.wantErr {
 				if err == nil {
@@ -720,7 +720,7 @@ func TestEventQueryServiceList_TagFilter(t *testing.T) {
 			}
 			svc := NewEventQueryService(stub, "")
 
-			got, err := svc.List(context.Background(), tt.inputKeywords, tt.inputTagIDs, nil, nil, "", "", 0, 0)
+			got, err := svc.List(context.Background(), tt.inputKeywords, tt.inputTagIDs, nil, nil, nil, "", "", 0, 0)
 
 			if tt.wantErr {
 				var ve *ValidationError
@@ -939,7 +939,7 @@ func TestEventQueryServiceList_StatusFilter(t *testing.T) {
 			}
 			svc := NewEventQueryService(stub, "")
 
-			got, err := svc.List(context.Background(), tt.inputKeywords, tt.inputTagIDs, tt.inputStatuses, nil, "", "", 0, 0)
+			got, err := svc.List(context.Background(), tt.inputKeywords, tt.inputTagIDs, tt.inputStatuses, nil, nil, "", "", 0, 0)
 
 			if tt.wantErr {
 				var ve *ValidationError
@@ -985,6 +985,156 @@ func TestEventQueryServiceList_StatusFilter(t *testing.T) {
 				if got.TotalCount != listTotal {
 					t.Errorf("totalCount: got %d, want %d", got.TotalCount, listTotal)
 				}
+			}
+		})
+	}
+}
+
+// TestNormalizeHasReport はレポートの有無(hasReport)の検証ルール（ADR-0057）を検証する。
+// "true" の完全一致のみ受け付け、空要素は未指定として無視し、反復指定はすべての値を検証する。
+func TestNormalizeHasReport(t *testing.T) {
+	const wantErrMessage = "レポートの有無(hasReport)は true のみ指定できます"
+
+	tests := []struct {
+		name    string
+		input   []string
+		want    bool
+		wantErr bool
+	}{
+		{name: "未指定(nil)は絞り込まない", input: nil, want: false},
+		{name: "true は絞り込む", input: []string{"true"}, want: true},
+		{name: "前後の空白は trim して true とみなす", input: []string{" true "}, want: true},
+		{name: "空文字・空白のみは未指定として扱う", input: []string{"", "  "}, want: false},
+		{name: "true の反復指定は絞り込む", input: []string{"true", "true"}, want: true},
+		{name: "空要素と true の混在は絞り込む", input: []string{"", "true"}, want: true},
+		{name: "false は不正値", input: []string{"false"}, wantErr: true},
+		{name: "大文字表記は不正値", input: []string{"TRUE"}, wantErr: true},
+		{name: "1 は不正値", input: []string{"1"}, wantErr: true},
+		{name: "反復指定の2つ目以降の不正値も検出する", input: []string{"true", "x"}, wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := normalizeHasReport(tt.input)
+			if tt.wantErr {
+				var ve *ValidationError
+				if !errors.As(err, &ve) {
+					t.Fatalf("*ValidationError を期待したが got=%v", err)
+				}
+				if ve.Message != wantErrMessage {
+					t.Errorf("message: got %q, want %q", ve.Message, wantErrMessage)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("予期しないエラー: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestEventQueryServiceList_HasReportFilter は hasReport の指定で検索経路に入り、
+// filter.HasReport が一覧と件数の両方に渡ること、不正値では repository が呼ばれないことを検証する（ADR-0057）。
+func TestEventQueryServiceList_HasReportFilter(t *testing.T) {
+	searchResults := []model.EventSummary{
+		{ID: "id-3", Title: "レポート絞り込みテストイベント", HasReport: true, EventDate: time.Now().UTC(), CreatedAt: time.Now().UTC()},
+	}
+	const searchTotal = 7
+
+	listResults := []model.EventSummary{
+		{ID: "id-1", Title: "全件テストイベント", EventDate: time.Now().UTC(), CreatedAt: time.Now().UTC()},
+	}
+	const listTotal = 42
+
+	tests := []struct {
+		name             string
+		inputStatuses    []string
+		inputHasReports  []string
+		wantErr          bool
+		wantSearchCalled bool
+		wantStatuses     []model.EventStatus
+	}{
+		{
+			name:             "正常: hasReport=true のみ指定すると検索経路に入る",
+			inputHasReports:  []string{"true"},
+			wantSearchCalled: true,
+		},
+		{
+			name:             "正常: status と併用すると両条件が検索経路に渡る(AND)",
+			inputStatuses:    []string{"ended"},
+			inputHasReports:  []string{"true"},
+			wantSearchCalled: true,
+			wantStatuses:     []model.EventStatus{model.EventStatusEnded},
+		},
+		{
+			name:             "正常: hasReport が空文字のみは未指定として扱われ全件経路になる",
+			inputHasReports:  []string{""},
+			wantSearchCalled: false,
+		},
+		{
+			name:            "異常: false は ValidationError になり repository は呼ばれない",
+			inputHasReports: []string{"false"},
+			wantErr:         true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := &stubEventRepository{
+				results:          listResults,
+				totalCount:       listTotal,
+				searchResults:    searchResults,
+				searchTotalCount: searchTotal,
+			}
+			svc := NewEventQueryService(stub, "")
+
+			got, err := svc.List(context.Background(), nil, nil, tt.inputStatuses, nil, tt.inputHasReports, "", "", 0, 0)
+
+			if tt.wantErr {
+				var ve *ValidationError
+				if !errors.As(err, &ve) {
+					t.Fatalf("*ValidationError を期待したが got=%v", err)
+				}
+				if stub.listCalled || stub.countCalled || stub.searchCalled || stub.countSearchCalled {
+					t.Errorf("検証エラー時は repository が一度も呼ばれないべき: list=%v count=%v search=%v countSearch=%v",
+						stub.listCalled, stub.countCalled, stub.searchCalled, stub.countSearchCalled)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("予期しないエラー: %v", err)
+			}
+
+			if !tt.wantSearchCalled {
+				if !stub.listCalled || !stub.countCalled || stub.searchCalled || stub.countSearchCalled {
+					t.Errorf("全件経路だけが呼ばれるべき: list=%v count=%v search=%v countSearch=%v",
+						stub.listCalled, stub.countCalled, stub.searchCalled, stub.countSearchCalled)
+				}
+				if got.TotalCount != listTotal {
+					t.Errorf("totalCount: got %d, want %d", got.TotalCount, listTotal)
+				}
+				return
+			}
+
+			if !stub.searchCalled || !stub.countSearchCalled || stub.listCalled || stub.countCalled {
+				t.Errorf("検索経路だけが呼ばれるべき: list=%v count=%v search=%v countSearch=%v",
+					stub.listCalled, stub.countCalled, stub.searchCalled, stub.countSearchCalled)
+			}
+			if !stub.gotSearchFilter.HasReport || !stub.gotCountFilter.HasReport {
+				t.Errorf("filter.HasReport は一覧・件数とも true であるべき: search=%v count=%v",
+					stub.gotSearchFilter.HasReport, stub.gotCountFilter.HasReport)
+			}
+			if !reflect.DeepEqual(stub.gotSearchFilter.Statuses, tt.wantStatuses) {
+				t.Errorf("filter.Statuses: got %#v, want %#v", stub.gotSearchFilter.Statuses, tt.wantStatuses)
+			}
+			if got.TotalCount != searchTotal {
+				t.Errorf("totalCount: got %d, want %d", got.TotalCount, searchTotal)
+			}
+			if len(got.Events) != 1 || !got.Events[0].HasReport {
+				t.Errorf("repository が返した HasReport がそのまま返るべき: got %#v", got.Events)
 			}
 		})
 	}
@@ -1197,7 +1347,7 @@ func TestEventQueryServiceList_LocationFilter(t *testing.T) {
 			}
 			svc := NewEventQueryService(stub, "")
 
-			got, err := svc.List(context.Background(), tt.inputKeywords, tt.inputTagIDs, tt.inputStatuses, tt.inputLocations, "", "", 0, 0)
+			got, err := svc.List(context.Background(), tt.inputKeywords, tt.inputTagIDs, tt.inputStatuses, tt.inputLocations, nil, "", "", 0, 0)
 
 			if tt.wantErr {
 				var ve *ValidationError
@@ -1361,7 +1511,7 @@ func TestEventQueryService_ThumbnailURL(t *testing.T) {
 			}
 			svc := NewEventQueryService(stub, tt.baseURL)
 
-			list, err := svc.List(context.Background(), nil, nil, nil, nil, "", "", 0, 0)
+			list, err := svc.List(context.Background(), nil, nil, nil, nil, nil, "", "", 0, 0)
 			if err != nil {
 				t.Fatalf("List() 予期しないエラー: %v", err)
 			}

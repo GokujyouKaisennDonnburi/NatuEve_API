@@ -311,6 +311,36 @@ func TestBuildSearchWhere(t *testing.T) {
 			wantAndCount:    2,
 			wantArgs:        []any{"%a%", "tag-1", "%東京都%"},
 		},
+		{
+			name:            "hasReportのみ: reports の EXISTS 1本でプレースホルダを消費しない",
+			filter:          model.EventSearchFilter{HasReport: true},
+			startIdx:        1,
+			wantContains:    []string{"EXISTS (SELECT 1 FROM reports r WHERE r.event_id = e.id)"},
+			wantNotContains: []string{"$1", " AND "},
+			wantAndCount:    0,
+			wantArgs:        []any{},
+		},
+		{
+			name:     "キーワード1+location1+hasReport: レポート条件は末尾に AND で付きプレースホルダを消費しない",
+			filter:   model.EventSearchFilter{Keywords: []string{"a"}, Locations: []string{"東京都"}, HasReport: true},
+			startIdx: 1,
+			wantContains: []string{
+				"ILIKE $1",
+				") AND (normalize(e.location, NFKC) ILIKE $2)",
+				"ILIKE $2) AND EXISTS (SELECT 1 FROM reports r WHERE r.event_id = e.id)",
+			},
+			wantNotContains: []string{"$3"},
+			wantAndCount:    1,
+			wantArgs:        []any{"%a%", "%東京都%"},
+		},
+		{
+			name:            "hasReport=false: レポート条件を付けない",
+			filter:          model.EventSearchFilter{Keywords: []string{"a"}},
+			startIdx:        1,
+			wantNotContains: []string{"reports"},
+			wantAndCount:    0,
+			wantArgs:        []any{"%a%"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -1481,6 +1511,137 @@ func TestEventPostgres_SearchSummaries_CombinedFilters(t *testing.T) {
 	if count != len(got) {
 		t.Errorf("CountSearchSummaries() = %d, SearchSummaries() 件数 = %d: 不整合", count, len(got))
 	}
+}
+
+// insertTestReport はテスト用に reports 行を1件作成する（1 イベント 1 レポート）。
+func insertTestReport(t *testing.T, db *sql.DB, eventID uuid.UUID) {
+	t.Helper()
+
+	const insertReport = `
+	INSERT INTO reports(id, event_id, content)
+	VALUES(gen_random_uuid(), $1, 'テストレポート')
+	`
+	if _, err := db.ExecContext(context.Background(), insertReport, eventID); err != nil {
+		t.Fatalf("insert test report: %v", err)
+	}
+}
+
+// TestEventPostgres_HasReport は一覧系の各経路が hasReport を返すこと、hasReport=true の検索が
+// レポートのあるイベントだけを返し、件数も一致すること、他の条件と AND で結合されることを検証する（ADR-0057）。
+//
+// 共有 DB の既存データと干渉しないよう、このテストで作成したタイトル・プロフィールで範囲を絞り、
+// 作成したイベント ID が結果に含まれる/含まれないかで判定する。
+func TestEventPostgres_HasReport(t *testing.T) {
+	db := requireTestDB(t)
+	repo := NewEventRepository(db)
+	ctx := context.Background()
+
+	profileID := insertTestProfile(t, db)
+	keyword := "has_report_test" + uuid.NewString()[:8]
+
+	reportedEvent := insertTestEventWithTitle(t, db, profileID, keyword+"のレポートありイベント")
+	insertTestReport(t, db, reportedEvent)
+	unreportedEvent := insertTestEventWithTitle(t, db, profileID, keyword+"のレポートなしイベント")
+	// otherKeywordReported はレポートがあるがキーワードに一致せず、q との AND で除外される。
+	otherKeywordReported := insertTestEventWithTitle(t, db, profileID, "キーワード不一致"+uuid.NewString()[:8])
+	insertTestReport(t, db, otherKeywordReported)
+
+	wantHasReport := map[uuid.UUID]bool{
+		reportedEvent:        true,
+		unreportedEvent:      false,
+		otherKeywordReported: true,
+	}
+
+	assertHasReport := func(t *testing.T, got []model.EventSummary, ids ...uuid.UUID) {
+		t.Helper()
+		for _, id := range ids {
+			s, ok := findSummaryByID(got, id.String())
+			if !ok {
+				t.Errorf("%s が結果に含まれるべき", id)
+				continue
+			}
+			if s.HasReport != wantHasReport[id] {
+				t.Errorf("%s の HasReport = %v, want %v", id, s.HasReport, wantHasReport[id])
+			}
+		}
+	}
+
+	t.Run("SearchSummaries はキーワード検索でもレポートの有無を返す", func(t *testing.T) {
+		got, err := repo.SearchSummaries(ctx, model.EventSearchFilter{Keywords: []string{keyword}}, "created_at", "desc", 100, 0)
+		if err != nil {
+			t.Fatalf("SearchSummaries() returned error: %v", err)
+		}
+		assertHasReport(t, got, reportedEvent, unreportedEvent)
+	})
+
+	t.Run("hasReport=true と q の AND でレポートのあるキーワード一致イベントだけを返し件数も一致する", func(t *testing.T) {
+		filter := model.EventSearchFilter{Keywords: []string{keyword}, HasReport: true}
+
+		got, err := repo.SearchSummaries(ctx, filter, "created_at", "desc", 100, 0)
+		if err != nil {
+			t.Fatalf("SearchSummaries() returned error: %v", err)
+		}
+		assertHasReport(t, got, reportedEvent)
+		for _, id := range []uuid.UUID{unreportedEvent, otherKeywordReported} {
+			if _, ok := findSummaryByID(got, id.String()); ok {
+				t.Errorf("%s は結果に含まれるべきではない", id)
+			}
+		}
+
+		count, err := repo.CountSearchSummaries(ctx, filter)
+		if err != nil {
+			t.Fatalf("CountSearchSummaries() returned error: %v", err)
+		}
+		if count != 1 || len(got) != 1 {
+			t.Errorf("CountSearchSummaries() = %d, SearchSummaries() 件数 = %d, want 1", count, len(got))
+		}
+	})
+
+	t.Run("hasReport=true のみでも全件がレポートありで、件数と一致する", func(t *testing.T) {
+		filter := model.EventSearchFilter{HasReport: true}
+
+		count, err := repo.CountSearchSummaries(ctx, filter)
+		if err != nil {
+			t.Fatalf("CountSearchSummaries() returned error: %v", err)
+		}
+		got, err := repo.SearchSummaries(ctx, filter, "created_at", "desc", count+10, 0)
+		if err != nil {
+			t.Fatalf("SearchSummaries() returned error: %v", err)
+		}
+		if len(got) != count {
+			t.Errorf("SearchSummaries() 件数 = %d, CountSearchSummaries() = %d: 不整合", len(got), count)
+		}
+		for _, s := range got {
+			if !s.HasReport {
+				t.Errorf("hasReport=true の結果 %s は HasReport が true であるべき", s.ID)
+			}
+		}
+		assertHasReport(t, got, reportedEvent, otherKeywordReported)
+		if _, ok := findSummaryByID(got, unreportedEvent.String()); ok {
+			t.Errorf("レポートの無い %s は結果に含まれるべきではない", unreportedEvent)
+		}
+	})
+
+	t.Run("ListSummaries もレポートの有無を返す", func(t *testing.T) {
+		count, err := repo.CountSummaries(ctx)
+		if err != nil {
+			t.Fatalf("CountSummaries() returned error: %v", err)
+		}
+		got, err := repo.ListSummaries(ctx, "created_at", "desc", count+10, 0)
+		if err != nil {
+			t.Fatalf("ListSummaries() returned error: %v", err)
+		}
+		assertHasReport(t, got, reportedEvent, unreportedEvent, otherKeywordReported)
+	})
+
+	t.Run("ListMySummaries(hosted) もレポートの有無を返す", func(t *testing.T) {
+		filter := model.MyEventFilter{ProfileID: profileID, Kind: model.MyEventKindHosted}
+		got, err := repo.ListMySummaries(ctx, filter, "created_at", "desc", 100, 0)
+		if err != nil {
+			t.Fatalf("ListMySummaries() returned error: %v", err)
+		}
+		assertHasReport(t, got, reportedEvent, unreportedEvent, otherKeywordReported)
+	})
 }
 
 // TestEventPostgres_Summaries_ExcludeCancelled は一覧・検索とそれぞれの件数が、
