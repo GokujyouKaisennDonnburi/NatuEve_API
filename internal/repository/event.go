@@ -66,8 +66,9 @@ type EventRepository interface {
 	// 各キーワードは title/description/location/主催者名(display_name)/持ち物(event_item)
 	// を横断（OR）し、キーワード間は AND で結合する（AND 検索）。
 	// タグは複数指定時 OR（いずれかを持てば該当）、開催状況(status)も複数指定時 OR（ADR-0027）、
-	// 地域(location)は e.location への部分一致で複数指定時 OR（ADR-0028）で、
-	// キーワード条件・タグ条件・開催状況条件・地域条件は互いに AND で結合する。
+	// 地域(location)は e.location への部分一致で複数指定時 OR（ADR-0028）、
+	// レポートの有無(hasReport)は true のときレポートのあるイベントだけが該当し（ADR-0057）、
+	// キーワード条件・タグ条件・開催状況条件・地域条件・レポート条件は互いに AND で結合する。
 	// 取りやめ済みのイベントは含まない（ADR-0054）。
 	// filter は条件を 1 つ以上含むことを前提とする（IsEmpty() が false）。
 	SearchSummaries(ctx context.Context, filter model.EventSearchFilter, sort, order string, limit, offset int) ([]model.EventSummary, error)
