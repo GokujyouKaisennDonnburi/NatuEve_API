@@ -334,6 +334,17 @@ func TestBuildSearchWhere(t *testing.T) {
 			wantArgs:        []any{"%a%", "%東京都%"},
 		},
 		{
+			name:     "タグ2+hasReport: タグの IN の後ろに AND で付きプレースホルダを消費しない",
+			filter:   model.EventSearchFilter{TagIDs: []string{"tag-1", "tag-2"}, HasReport: true},
+			startIdx: 1,
+			wantContains: []string{
+				"IN ($1, $2)) AND EXISTS (SELECT 1 FROM reports r WHERE r.event_id = e.id)",
+			},
+			wantNotContains: []string{"$3"},
+			wantAndCount:    0,
+			wantArgs:        []any{"tag-1", "tag-2"},
+		},
+		{
 			name:            "hasReport=false: レポート条件を付けない",
 			filter:          model.EventSearchFilter{Keywords: []string{"a"}},
 			startIdx:        1,
@@ -1597,7 +1608,9 @@ func TestEventPostgres_HasReport(t *testing.T) {
 		}
 	})
 
-	t.Run("hasReport=true のみでも全件がレポートありで、件数と一致する", func(t *testing.T) {
+	// 件数の一致は共有 DB を他パッケージのテストが並行して書き換えると揺らぐため、ここでは確かめない
+	// （件数の一致はキーワードで範囲を絞った上のサブテストで確かめる）。
+	t.Run("hasReport=true のみでも結果はすべてレポートあり", func(t *testing.T) {
 		filter := model.EventSearchFilter{HasReport: true}
 
 		count, err := repo.CountSearchSummaries(ctx, filter)
@@ -1607,9 +1620,6 @@ func TestEventPostgres_HasReport(t *testing.T) {
 		got, err := repo.SearchSummaries(ctx, filter, "created_at", "desc", count+10, 0)
 		if err != nil {
 			t.Fatalf("SearchSummaries() returned error: %v", err)
-		}
-		if len(got) != count {
-			t.Errorf("SearchSummaries() 件数 = %d, CountSearchSummaries() = %d: 不整合", len(got), count)
 		}
 		for _, s := range got {
 			if !s.HasReport {
