@@ -66,7 +66,7 @@ func NewEventQueryService(repo repository.EventRepository, publicBaseURL string)
 
 // List は limit / offset / sort / order を正規化してからイベント一覧レスポンスを返す。
 //
-// keywords・tagIDs・statuses・locations がすべて空（正規化後に条件が無い）の場合は全件一覧を返す。
+// keywords・tagIDs・statuses・locations・hasReports がすべて空（正規化後に条件が無い）の場合は全件一覧を返す。
 // いずれかに条件がある場合は絞り込み検索を行う:
 //   - キーワード: 各語は title/description/主催者名(display_name)/location/持ち物(event_item) を
 //     横断（OR・部分一致・大文字小文字無視）し、語どうしは AND で結合する
@@ -74,7 +74,8 @@ func NewEventQueryService(repo repository.EventRepository, publicBaseURL string)
 //   - 開催状況(status): 複数指定時は OR（いずれかの状況に該当するイベントが該当）（ADR-0027）
 //   - 地域(location): 対象は location 単独（キーワードの5項目横断とは異なる）。複数指定時は
 //     OR（いずれかに部分一致するイベントが該当）（ADR-0028）
-//   - キーワード条件・タグ条件・開催状況条件・地域条件は互いに AND で結合する
+//   - レポートの有無(hasReport): true のときレポートのあるイベントだけが該当する（ADR-0057）
+//   - キーワード条件・タグ条件・開催状況条件・地域条件・レポート条件は互いに AND で結合する
 //
 // 正規化ルール:
 //   - keywords は各要素を前後トリムし、空要素を除去。maxSearchKeywords(10) 件を超えた分は切り捨てる
@@ -86,12 +87,14 @@ func NewEventQueryService(repo repository.EventRepository, publicBaseURL string)
 //     文字を超える、または重複除去後の件数が maxFilterLocations(200) 件を超える場合は
 //     *ValidationError を返す（切り捨てない）。重複除去は NFKC 正規化＋小文字化した値で判定する
 //     （ADR-0028、上限値は ADR-0030）
+//   - hasReports は空要素を除去し、"true" の完全一致以外は *ValidationError を返す。反復指定時は
+//     すべての値を検証する（ADR-0057）
 //   - limit が 0 以下 → defaultLimit(20)
 //   - limit が maxLimit(100) 超過 → maxLimit(100)
 //   - offset が負値 → 0
 //   - sort が許可値("created_at"/"event_date")以外 → defaultSort("created_at")
 //   - order が許可値("asc"/"desc")以外 → defaultOrder("desc")
-func (s *EventQueryService) List(ctx context.Context, keywords, tagIDs, statuses, locations []string, sort, order string, limit, offset int) (model.EventListResponse, error) {
+func (s *EventQueryService) List(ctx context.Context, keywords, tagIDs, statuses, locations, hasReports []string, sort, order string, limit, offset int) (model.EventListResponse, error) {
 	normalizedTagIDs, err := normalizeTagIDs(tagIDs)
 	if err != nil {
 		return model.EventListResponse{}, err
@@ -107,11 +110,17 @@ func (s *EventQueryService) List(ctx context.Context, keywords, tagIDs, statuses
 		return model.EventListResponse{}, err
 	}
 
+	hasReport, err := normalizeHasReport(hasReports)
+	if err != nil {
+		return model.EventListResponse{}, err
+	}
+
 	filter := model.EventSearchFilter{
 		Keywords:  normalizeKeywords(keywords),
 		TagIDs:    normalizedTagIDs,
 		Statuses:  normalizedStatuses,
 		Locations: normalizedLocations,
+		HasReport: hasReport,
 	}
 	limit = normalizeLimit(limit)
 	offset = normalizeOffset(offset)
@@ -267,6 +276,32 @@ func normalizeStatuses(statuses []string) ([]model.EventStatus, error) {
 		}
 	}
 	return out, nil
+}
+
+// hasReportTrue は hasReport で受け付ける唯一の値（ADR-0057）。
+const hasReportTrue = "true"
+
+// normalizeHasReport はレポートの有無の絞り込み hasReports を検証し、絞り込むかどうかを返す。
+// 反復指定（?hasReport=true&hasReport=true）はすべての値を検証する。
+//
+// 空要素（?hasReport= のように値が空）は「未指定」とみなして無視する。normalizeStatuses と
+// 同じ扱いにしている。
+//
+// 値は "true" の完全一致のみ受け付ける。"false"・大文字表記・"1" 等は *ValidationError として
+// 返す（handler 層が 400 にする）（ADR-0057）。
+func normalizeHasReport(hasReports []string) (bool, error) {
+	hasReport := false
+	for _, raw := range hasReports {
+		v := strings.TrimSpace(raw)
+		if v == "" {
+			continue
+		}
+		if v != hasReportTrue {
+			return false, &ValidationError{Message: "レポートの有無(hasReport)は true のみ指定できます"}
+		}
+		hasReport = true
+	}
+	return hasReport, nil
 }
 
 // normalizeLocations は地域絞り込みの locations を検証し、trim・空要素除去のうえ重複除去して返す。

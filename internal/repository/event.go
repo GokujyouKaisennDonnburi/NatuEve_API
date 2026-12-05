@@ -124,12 +124,17 @@ func NewEventRepository(db *sql.DB) EventRepository {
 	return &eventPostgres{db: db}
 }
 
+// hasReportCond はイベントにレポートがあることを表す条件。events を別名 e で参照する前提で、
+// 一覧系の SELECT 句（hasReport の算出）と検索の WHERE 句（hasReport=true の絞り込み）が共通に使う（ADR-0057）。
+const hasReportCond = "EXISTS (SELECT 1 FROM reports r WHERE r.event_id = e.id)"
+
 // eventSummarySelect は一覧系クエリが共通で使う SELECT 句。
 // 一覧表示に必要なカラムのみ取得し、description / external_url / capacity / updated_at は含めない。
 // 列の並びは scanEventSummaries の Scan 順と対応する。
 const eventSummarySelect = `
 	SELECT e.id, e.title, e.event_date, e.end_date, e.application_deadline, e.location, e.profile_id, e.cancelled_at, e.created_at,
-	       p.id, p.display_name, p.avatar_url
+	       p.id, p.display_name, p.avatar_url,
+	       ` + hasReportCond + `
 	FROM events e
 	LEFT JOIN profiles p ON p.id = e.profile_id`
 
@@ -165,6 +170,7 @@ func scanEventSummaries(rows *sql.Rows) ([]model.EventSummary, error) {
 			&pID,
 			&displayName,
 			&avatarURL,
+			&s.HasReport,
 		); err != nil {
 			return nil, fmt.Errorf("scan event summary: %w", err)
 		}
@@ -391,11 +397,13 @@ var statusClauses = map[model.EventStatus]string{
 // タグは1つの EXISTS にまとめ、tag_id を IN で並べることで OR（いずれかのタグを持てば該当）とする。
 // 開催状況(status)は statusClauses の条件式を OR で連結した1グループにする。
 // 地域(location)は e.location 単独への ILIKE 条件を OR で連結した1グループにする（ADR-0028）。
-// キーワード条件・タグ条件・開催状況条件・地域条件は互いに AND で結合する。
+// レポートの有無(hasReport)は filter.HasReport が true のとき hasReportCond を足す（ADR-0057）。
+// キーワード条件・タグ条件・開催状況条件・地域条件・レポート条件は互いに AND で結合する。
 //
 // プレースホルダは $startIdx から連番で割り当てる。キーワード・タグID・地域は常にプレースホルダ
 // 経由で渡し、SQL 文字列へ直接埋め込まない（SQLインジェクション対策）。開催状況は statusClauses
-// というホワイトリスト由来の定数文字列のみを使うため、プレースホルダを消費しない。
+// というホワイトリスト由来の定数文字列、レポート条件は hasReportCond という定数のみを使うため、
+// プレースホルダを消費しない。
 // 半角/全角を同一視するため、カラム側は normalize(col, NFKC)、キーワード・地域側は
 // NormalizeSearchText で NFKC 正規化する（両辺を同じ正規化形にそろえる）。
 //
@@ -403,7 +411,7 @@ var statusClauses = map[model.EventStatus]string{
 // filter.Statuses は statusClauses に存在する値のみを含むことを前提とする
 // （未知の値が含まれる場合はエラーを返す）。
 func buildSearchWhere(filter model.EventSearchFilter, startIdx int) (string, []any, error) {
-	conds := make([]string, 0, len(filter.Keywords)+3)
+	conds := make([]string, 0, len(filter.Keywords)+4)
 	args := make([]any, 0, len(filter.Keywords)+len(filter.TagIDs)+len(filter.Locations))
 
 	for _, kw := range filter.Keywords {
@@ -458,13 +466,18 @@ func buildSearchWhere(filter model.EventSearchFilter, startIdx int) (string, []a
 		conds = append(conds, "("+strings.Join(locConds, " OR ")+")")
 	}
 
+	if filter.HasReport {
+		conds = append(conds, hasReportCond)
+	}
+
 	return strings.Join(conds, " AND "), args, nil
 }
 
 // SearchSummaries は filter に一致するイベントサマリーを指定ソート順で取得する。
 // 各キーワードは title/description/location/主催者名(display_name)/持ち物(event_item) を横断（OR）し、
 // キーワード間は AND で結合する。タグ・開催状況(status)・地域(location)は複数指定時 OR で、
-// キーワード条件・タグ条件・開催状況条件・地域条件は互いに AND で結合する（ADR-0027, ADR-0028）。
+// キーワード条件・タグ条件・開催状況条件・地域条件・レポート条件(hasReport)は互いに AND で結合する
+// （ADR-0027, ADR-0028, ADR-0057）。
 // 取りやめ済みのイベントは含まない（ADR-0054）。
 // sort・order は呼び出し元（service 層）でホワイトリスト検証済みであることを前提とする。
 func (r *eventPostgres) SearchSummaries(ctx context.Context, filter model.EventSearchFilter, sort, order string, limit, offset int) ([]model.EventSummary, error) {
@@ -477,7 +490,7 @@ func (r *eventPostgres) SearchSummaries(ctx context.Context, filter model.EventS
 	limitIdx := len(args) + 1
 	offsetIdx := len(args) + 2
 	// G201: 埋め込むのは buildSearchWhere が生成する列名+プレースホルダ番号($N)、
-	// statusClauses 由来の固定文字列、ホワイトリスト由来の ORDER BY、int のインデックスのみ。
+	// statusClauses・hasReportCond 由来の固定文字列、ホワイトリスト由来の ORDER BY、int のインデックスのみ。
 	// キーワード・タグID等のユーザー入力は一切文字列連結せず args 経由でのみ渡すため
 	// SQL インジェクションは発生しない。
 	//nolint:gosec // 上記の理由により安全（ユーザー入力は文字列連結しない）
@@ -507,7 +520,7 @@ func (r *eventPostgres) SearchSummaries(ctx context.Context, filter model.EventS
 }
 
 // CountSearchSummaries は filter に一致するイベントの件数を返す。取りやめ済みのイベントは数えない（ADR-0054）。
-// LEFT JOIN profiles は 1 対 1、持ち物とタグは EXISTS のため行の重複は起きず COUNT(*) で正しい。
+// LEFT JOIN profiles は 1 対 1、持ち物・タグ・レポートは EXISTS のため行の重複は起きず COUNT(*) で正しい。
 func (r *eventPostgres) CountSearchSummaries(ctx context.Context, filter model.EventSearchFilter) (int, error) {
 	where, args, err := buildSearchWhere(filter, 1)
 	if err != nil {
@@ -515,7 +528,7 @@ func (r *eventPostgres) CountSearchSummaries(ctx context.Context, filter model.E
 	}
 
 	// G201: 埋め込むのは buildSearchWhere が生成する列名+プレースホルダ番号($N)と
-	// statusClauses 由来の固定文字列のみ。キーワード・タグIDは args 経由でのみ渡すため
+	// statusClauses・hasReportCond 由来の固定文字列のみ。キーワード・タグIDは args 経由でのみ渡すため
 	// SQL インジェクションは発生しない。
 	//nolint:gosec // 上記の理由により安全（ユーザー入力は文字列連結しない）
 	query := fmt.Sprintf(`
