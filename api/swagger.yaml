@@ -498,7 +498,7 @@ definitions:
         type: integer
       totalCount:
         description: |-
-          TotalCount は現在の絞り込み条件（q / tagId / status / location）に一致する総件数。
+          TotalCount は現在の絞り込み条件（q / tagId / status / location / hasReport）に一致する総件数。
           条件を指定しない場合は全件数になる。クライアントが最終ページ offset を算出するために使う。
         example: 153
         type: integer
@@ -666,6 +666,10 @@ definitions:
         description: EventDate はイベント開催日時(RFC3339)。
         example: "2026-07-01T10:00:00Z"
         type: string
+      hasReport:
+        description: HasReport はレポートが投稿されているかどうか。false のときも省略しない（ADR-0057）。
+        example: true
+        type: boolean
       id:
         description: ID はイベントの一意識別子(UUID)。
         example: a1b2c3d4-e5f6-7890-abcd-ef1234567890
@@ -1456,6 +1460,11 @@ paths:
         推奨: 階層UIで親（都道府県）を全選択した場合は親のみを送るとよい。部分一致のため
         "兵庫県"1件で配下の市区町村をすべてカバーできる。全選択の場合は location 自体を
         省略する方が速い。これは推奨であり必須ではない。
+        hasReport=true はレポートが投稿されているイベントだけに絞り込む。q・tagId・status・location と
+        同時に指定した場合は AND で絞り込む。受け付ける値は前後の空白を除いて true と完全一致するもののみで、false・TRUE・1 等は
+        400 を返す（値が空の hasReport は未指定として無視する）。レポートの有無で絞り込まないときは
+        hasReport=false を送らず、パラメータ自体を省略する。
+        各イベントの hasReport はレポートの有無を表し、false のときも省略しない。
         同一 IP から平均 2回/秒・バースト30回を超えると 429 を返す。
       parameters:
       - collectionFormat: multi
@@ -1486,6 +1495,12 @@ paths:
           type: string
         name: location
         type: array
+      - description: レポートのあるイベントだけに絞り込む(true のみ指定可。省略時は絞り込まない)
+        enum:
+        - "true"
+        in: query
+        name: hasReport
+        type: string
       - description: 'ソートカラム(created_at|event_date, default: created_at)'
         in: query
         name: sort
