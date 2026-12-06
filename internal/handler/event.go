@@ -46,6 +46,9 @@ func NewEventHandler(
 //	@Description	取りやめ済みのイベントは返さず、totalCount にも数えない。取りやめ済みのイベントの詳細（GET /api/v1/events/{id}）とレポートは 410 Gone（event_cancelled）を返す。
 //	@Description	sort は "created_at"(デフォルト) / "event_date" のみ許可。不正値はデフォルトに戻す。
 //	@Description	order は "desc"(デフォルト) / "asc" のみ許可。不正値はデフォルトに戻す。
+//	@Description	sort=event_date&order=asc は、終了していないイベント（end_date >= now()）を event_date の昇順で先に、
+//	@Description	終了済みのイベント（end_date < now()）を event_date の降順で後に並べ、この順で limit / offset を適用する。
+//	@Description	sort=event_date&order=desc は終了済みかどうかを分けず event_date の降順で並べる。同じ値は id で並べる。
 //	@Description	prifileはProfileSummaryを返す。
 //	@Description	q は検索キーワード。反復指定で AND 検索になる（例: ?q=桜&q=東京）。各語はタイトル/イベント詳細/
 //	@Description	主催者名/地域名/持ち物を横断して部分一致で判定し、全語に一致するイベントを返す。未指定なら全件（最大10語）。
