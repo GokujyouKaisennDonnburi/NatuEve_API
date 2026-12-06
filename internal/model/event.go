@@ -124,12 +124,14 @@ type EventSearchFilter struct {
 	// Locations は絞り込み対象の地域文字列（trim・空要素除去・重複除去済み）。
 	// 複数指定時は OR（いずれかに部分一致するイベントが該当する）（ADR-0028）。
 	Locations []string
+	// HasReport が true のときはレポートのあるイベントだけが該当する（ADR-0057）。
+	HasReport bool
 }
 
 // IsEmpty は絞り込み条件が 1 つも無いことを返す。
 // true の場合、呼び出し元は検索ではなく全件一覧の経路を使う。
 func (f EventSearchFilter) IsEmpty() bool {
-	return len(f.Keywords) == 0 && len(f.TagIDs) == 0 && len(f.Statuses) == 0 && len(f.Locations) == 0
+	return len(f.Keywords) == 0 && len(f.TagIDs) == 0 && len(f.Statuses) == 0 && len(f.Locations) == 0 && !f.HasReport
 }
 
 // CreateEventResponse はイベント投稿エンドポイントのレスポンス DTO。
@@ -165,6 +167,8 @@ type EventSummary struct {
 	Profile ProfileSummary `json:"profile"`
 	// Tags は紐づくタグの一覧（name 昇順）。タグが無い場合は省略される。
 	Tags []TagResponse `json:"tags,omitempty"`
+	// HasReport はレポートが投稿されているかどうか。false のときも省略しない（ADR-0057）。
+	HasReport bool `json:"hasReport" example:"true"`
 	// ThumbnailURL はイベントの1枚目（投稿時の imageObjectKeys の先頭）の画像の表示用の完全URL。
 	// 画像が無い場合・公開ベースURL（R2_PUBLIC_BASE_URL）未設定時は null（ADR-0056）。
 	ThumbnailURL *string `json:"thumbnailUrl" example:"https://assets.natuportal.org/events/a1b2c3d4/photo.jpg" extensions:"x-nullable"`
@@ -179,7 +183,7 @@ type EventSummary struct {
 type EventListResponse struct {
 	// Events はイベントサマリーの一覧。
 	Events []EventSummary `json:"events"`
-	// TotalCount は現在の絞り込み条件（q / tagId / status / location）に一致する総件数。
+	// TotalCount は現在の絞り込み条件（q / tagId / status / location / hasReport）に一致する総件数。
 	// 条件を指定しない場合は全件数になる。クライアントが最終ページ offset を算出するために使う。
 	TotalCount int `json:"totalCount" example:"153"`
 	// Limit は正規化後の実際に使われた取得件数。

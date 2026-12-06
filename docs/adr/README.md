@@ -73,4 +73,5 @@
 | [0054](./0054-exclude-cancelled-events-from-lists.md) | 一覧系 API と sitemap で取りやめ済みのイベントを返さない | Accepted（一部 ADR-0055 で置換） |
 | [0055](./0055-cancelled-event-detail-gone.md) | 取りやめ済みのイベントの詳細とレポートは 410 を返す | Accepted |
 | [0056](./0056-event-image-order-and-thumbnail.md) | イベント画像の並び順を保存し、1 枚目を一覧のサムネイルにする | Accepted |
-| [0057](./0057-event-date-asc-ended-last.md) | イベント一覧の開催日昇順では終了済みのイベントを後ろに並べる | Accepted |
+| [0057](./0057-event-list-has-report.md) | イベント一覧でレポートの有無を返し、hasReport=true で絞り込めるようにする | Accepted |
+| [0058](./0058-event-date-asc-ended-last.md) | イベント一覧の開催日昇順では終了済みのイベントを後ろに並べる | Accepted |

@@ -11,7 +11,7 @@ import (
 )
 
 // TestPublicOrderByClause は publicOrderByClause が event_date:asc だけを置き換え、
-// それ以外の組み合わせは orderByClause と同じ句を返すことを検証する（ADR-0057）。
+// それ以外の組み合わせは orderByClause と同じ句を返すことを検証する（ADR-0058）。
 func TestPublicOrderByClause(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -110,7 +110,7 @@ func assertIDOrder(t *testing.T, got, want []string) {
 
 // TestEventPostgres_SearchSummaries_EventDateOrder は SearchSummaries の並び順を検証する。
 // event_date:asc は終了していないイベントを event_date 昇順で先に、終了済みを event_date 降順で
-// 後に並べ、ほかの並び順は変わらない（ADR-0057）。
+// 後に並べ、ほかの並び順は変わらない（ADR-0058）。
 func TestEventPostgres_SearchSummaries_EventDateOrder(t *testing.T) {
 	db := requireTestDB(t)
 	repo := NewEventRepository(db)
@@ -168,7 +168,7 @@ func TestEventPostgres_SearchSummaries_EventDateOrder(t *testing.T) {
 }
 
 // TestEventPostgres_ListSummaries_EventDateOrder は ListSummaries の event_date:asc で、
-// 終了済みのイベントが終了していないイベントより前に来ないことを検証する（ADR-0057）。
+// 終了済みのイベントが終了していないイベントより前に来ないことを検証する（ADR-0058）。
 // テスト DB にはほかのテストのイベントも残るため、結果全体の境界と fixture の相対順を見る。
 func TestEventPostgres_ListSummaries_EventDateOrder(t *testing.T) {
 	db := requireTestDB(t)
@@ -213,7 +213,7 @@ func TestEventPostgres_ListSummaries_EventDateOrder(t *testing.T) {
 }
 
 // TestEventPostgres_ListMySummaries_EventDateOrder は ListMySummaries の event_date:asc が
-// 終了済みかどうかを分けず event_date の昇順のままであることを検証する（ADR-0057）。
+// 終了済みかどうかを分けず event_date の昇順のままであることを検証する（ADR-0058）。
 func TestEventPostgres_ListMySummaries_EventDateOrder(t *testing.T) {
 	db := requireTestDB(t)
 	repo := NewEventRepository(db)

@@ -75,6 +75,11 @@ func NewEventHandler(
 //	@Description	推奨: 階層UIで親（都道府県）を全選択した場合は親のみを送るとよい。部分一致のため
 //	@Description	"兵庫県"1件で配下の市区町村をすべてカバーできる。全選択の場合は location 自体を
 //	@Description	省略する方が速い。これは推奨であり必須ではない。
+//	@Description	hasReport=true はレポートが投稿されているイベントだけに絞り込む。q・tagId・status・location と
+//	@Description	同時に指定した場合は AND で絞り込む。受け付ける値は前後の空白を除いて true と完全一致するもののみで、false・TRUE・1 等は
+//	@Description	400 を返す（値が空の hasReport は未指定として無視する）。レポートの有無で絞り込まないときは
+//	@Description	hasReport=false を送らず、パラメータ自体を省略する。
+//	@Description	各イベントの hasReport はレポートの有無を表し、false のときも省略しない。
 //	@Description	同一 IP から平均 2回/秒・バースト30回を超えると 429 を返す。
 //	@Tags			event
 //	@Produce		json
@@ -82,6 +87,7 @@ func NewEventHandler(
 //	@Param			tagId		query		[]string	false	"絞り込むタグID(UUID。反復指定でOR検索。最大20件)"	collectionFormat(multi)
 //	@Param			status		query		[]string	false	"開催状況(upcoming|ongoing|ended。反復指定でOR検索)"	collectionFormat(multi)
 //	@Param			location	query		[]string	false	"絞り込む地域(location への部分一致。反復指定でOR検索。最大200件・1件255文字以内)"	collectionFormat(multi)
+//	@Param			hasReport	query		string	false	"レポートのあるイベントだけに絞り込む(true のみ指定可。省略時は絞り込まない)"	Enums(true)
 //	@Param			sort		query		string	false	"ソートカラム(created_at|event_date, default: created_at)"
 //	@Param			order		query		string	false	"ソート順(asc|desc, default: desc)"
 //	@Param			limit		query		int		false	"取得件数(default 20, 最大 100)"
@@ -96,16 +102,19 @@ func (h *EventHandler) List(c *gin.Context) {
 	// q は反復クエリ(?q=a&q=b)で複数受け取り AND 検索する（正規化は service 層）。
 	// tagId・status・location も反復クエリで複数受け取るが、こちらは OR 検索。不正値・件数超過は
 	// 400 になる（ADR-0020、status は ADR-0027、location は ADR-0028、上限値は ADR-0030）。
+	// hasReport は true だけを受け付ける。QueryArray で受け取り、反復指定のすべての値を service 層が
+	// 検証する（ADR-0057）。
 	keywords := c.QueryArray("q")
 	tagIDs := c.QueryArray("tagId")
 	statuses := c.QueryArray("status")
 	locations := c.QueryArray("location")
+	hasReports := c.QueryArray("hasReport")
 	sort := c.Query("sort")
 	order := c.Query("order")
 	limit := queryInt(c, "limit", 0)
 	offset := queryInt(c, "offset", 0)
 
-	resp, err := h.querySvc.List(c.Request.Context(), keywords, tagIDs, statuses, locations, sort, order, limit, offset)
+	resp, err := h.querySvc.List(c.Request.Context(), keywords, tagIDs, statuses, locations, hasReports, sort, order, limit, offset)
 	if err != nil {
 		var ve *service.ValidationError
 		if errors.As(err, &ve) {
