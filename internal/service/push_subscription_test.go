@@ -7,12 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/model"
 )
 
 type stubPushSubscriptionRepository struct {
 	upserted []model.PushSubscription
-	deleted  [][2]string
+	deleted  []deletedPushSubscription
 	err      error
 }
 
@@ -21,12 +23,19 @@ func (r *stubPushSubscriptionRepository) Upsert(_ context.Context, sub model.Pus
 	return r.err
 }
 
-func (r *stubPushSubscriptionRepository) DeleteByProfileAndEndpoint(_ context.Context, profileID, endpoint string) error {
-	r.deleted = append(r.deleted, [2]string{profileID, endpoint})
+type deletedPushSubscription struct {
+	profileID uuid.UUID
+	endpoint  string
+}
+
+func (r *stubPushSubscriptionRepository) DeleteByProfileAndEndpoint(_ context.Context, profileID uuid.UUID, endpoint string) error {
+	r.deleted = append(r.deleted, deletedPushSubscription{profileID, endpoint})
 	return r.err
 }
 
 // テスト用の鍵。p256dh は 0x04 で始まる 65 バイト、auth は 16 バイトを base64url にしたもの。
+var testPushProfileID = uuid.MustParse("a1b2c3d4-e5f6-7890-abcd-ef1234567890")
+
 const (
 	testPushP256dh = "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM"
 	testPushAuth   = "tBHItJI5svbpez7KI4CCXg"
@@ -117,7 +126,7 @@ func TestPushSubscriptionServiceSubscribe(t *testing.T) {
 			req := validPushRequest(endpoint)
 			tt.modify(&req)
 
-			err := svc.Subscribe(context.Background(), "profile-1", req)
+			err := svc.Subscribe(context.Background(), testPushProfileID, req)
 			if tt.wantErr {
 				var ve *ValidationError
 				if !errors.As(err, &ve) {
@@ -135,7 +144,7 @@ func TestPushSubscriptionServiceSubscribe(t *testing.T) {
 				t.Fatalf("保存回数 = %d, want 1", len(repo.upserted))
 			}
 			got := repo.upserted[0]
-			if got.ProfileID != "profile-1" || got.Endpoint != req.Endpoint || got.P256dh != req.Keys.P256dh || got.Auth != req.Keys.Auth {
+			if got.ProfileID != testPushProfileID || got.Endpoint != req.Endpoint || got.P256dh != req.Keys.P256dh || got.Auth != req.Keys.Auth {
 				t.Fatalf("保存内容が違う: %+v", got)
 			}
 			if req.ExpirationTime == nil {
@@ -152,14 +161,14 @@ func TestPushSubscriptionServiceSubscribe(t *testing.T) {
 func TestPushSubscriptionServiceUnsubscribe(t *testing.T) {
 	repo := &stubPushSubscriptionRepository{}
 	svc := NewPushSubscriptionService(repo, true)
-	if err := svc.Unsubscribe(context.Background(), "profile-1", model.DeletePushSubscriptionRequest{Endpoint: "https://example.com/push"}); err != nil {
+	if err := svc.Unsubscribe(context.Background(), testPushProfileID, model.DeletePushSubscriptionRequest{Endpoint: "https://example.com/push"}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(repo.deleted) != 1 || repo.deleted[0] != [2]string{"profile-1", "https://example.com/push"} {
+	if len(repo.deleted) != 1 || repo.deleted[0] != (deletedPushSubscription{testPushProfileID, "https://example.com/push"}) {
 		t.Fatalf("削除の呼び出しが違う: %+v", repo.deleted)
 	}
 
-	err := svc.Unsubscribe(context.Background(), "profile-1", model.DeletePushSubscriptionRequest{Endpoint: strings.Repeat("a", pushEndpointMaxLength+1)})
+	err := svc.Unsubscribe(context.Background(), testPushProfileID, model.DeletePushSubscriptionRequest{Endpoint: strings.Repeat("a", pushEndpointMaxLength+1)})
 	var ve *ValidationError
 	if !errors.As(err, &ve) || len(repo.deleted) != 1 {
 		t.Fatalf("長すぎる endpoint を拒否しなかった: err=%v deleted=%d", err, len(repo.deleted))
@@ -169,10 +178,10 @@ func TestPushSubscriptionServiceUnsubscribe(t *testing.T) {
 func TestPushSubscriptionServiceDisabled(t *testing.T) {
 	repo := &stubPushSubscriptionRepository{}
 	svc := NewPushSubscriptionService(repo, false)
-	if err := svc.Subscribe(context.Background(), "profile-1", validPushRequest("https://fcm.googleapis.com/fcm/send/abc")); !errors.Is(err, ErrPushUnavailable) {
+	if err := svc.Subscribe(context.Background(), testPushProfileID, validPushRequest("https://fcm.googleapis.com/fcm/send/abc")); !errors.Is(err, ErrPushUnavailable) {
 		t.Fatalf("Subscribe err = %v, want ErrPushUnavailable", err)
 	}
-	if err := svc.Unsubscribe(context.Background(), "profile-1", model.DeletePushSubscriptionRequest{Endpoint: "https://fcm.googleapis.com/fcm/send/abc"}); !errors.Is(err, ErrPushUnavailable) {
+	if err := svc.Unsubscribe(context.Background(), testPushProfileID, model.DeletePushSubscriptionRequest{Endpoint: "https://fcm.googleapis.com/fcm/send/abc"}); !errors.Is(err, ErrPushUnavailable) {
 		t.Fatalf("Unsubscribe err = %v, want ErrPushUnavailable", err)
 	}
 	if len(repo.upserted) != 0 || len(repo.deleted) != 0 {

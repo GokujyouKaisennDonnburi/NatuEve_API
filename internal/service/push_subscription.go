@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/model"
 	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/repository"
 )
@@ -52,7 +54,7 @@ func NewPushSubscriptionService(repo repository.PushSubscriptionRepository, enab
 }
 
 // Subscribe は profileID の購読として req を保存する。同じ endpoint の行は上書きする。
-func (s *PushSubscriptionService) Subscribe(ctx context.Context, profileID string, req model.CreatePushSubscriptionRequest) error {
+func (s *PushSubscriptionService) Subscribe(ctx context.Context, profileID uuid.UUID, req model.CreatePushSubscriptionRequest) error {
 	if !s.enabled {
 		return ErrPushUnavailable
 	}
@@ -90,7 +92,7 @@ func (s *PushSubscriptionService) Subscribe(ctx context.Context, profileID strin
 
 // Unsubscribe は profileID の購読のうち endpoint が一致するものを削除する。
 // 該当する購読がなくても nil を返す。
-func (s *PushSubscriptionService) Unsubscribe(ctx context.Context, profileID string, req model.DeletePushSubscriptionRequest) error {
+func (s *PushSubscriptionService) Unsubscribe(ctx context.Context, profileID uuid.UUID, req model.DeletePushSubscriptionRequest) error {
 	if !s.enabled {
 		return ErrPushUnavailable
 	}

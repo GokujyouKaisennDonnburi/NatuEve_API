@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/middleware"
 	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/model"
@@ -28,7 +29,7 @@ func (r *stubPushSubscriptionRepository) Upsert(context.Context, model.PushSubsc
 	return r.err
 }
 
-func (r *stubPushSubscriptionRepository) DeleteByProfileAndEndpoint(context.Context, string, string) error {
+func (r *stubPushSubscriptionRepository) DeleteByProfileAndEndpoint(context.Context, uuid.UUID, string) error {
 	r.deletes++
 	return r.err
 }
@@ -65,6 +66,7 @@ func TestPushSubscriptionHandler(t *testing.T) {
 		path        string
 		body        string
 		loggedIn    bool
+		userID      string
 		disabled    bool
 		repoErr     error
 		profileErr  error
@@ -75,6 +77,7 @@ func TestPushSubscriptionHandler(t *testing.T) {
 	}{
 		{name: "登録", path: subscribePath, body: testPushSubscribeBody, loggedIn: true, wantStatus: 201, wantUpserts: 1},
 		{name: "登録: 未認証", path: subscribePath, body: testPushSubscribeBody, wantStatus: 401, wantCode: "unauthorized"},
+		{name: "登録: ユーザーIDが UUID でない", path: subscribePath, body: testPushSubscribeBody, loggedIn: true, userID: "not-a-uuid", wantStatus: 401, wantCode: "unauthorized"},
 		{name: "登録: VAPID 未設定", path: subscribePath, body: testPushSubscribeBody, loggedIn: true, disabled: true, wantStatus: 503, wantCode: "push_unavailable"},
 		{name: "登録: keys なし", path: subscribePath, body: `{"endpoint":"https://fcm.googleapis.com/fcm/send/abc"}`, loggedIn: true, wantStatus: 400, wantCode: "invalid_request"},
 		{name: "登録: endpoint なし", path: subscribePath, body: `{"keys":{"p256dh":"a","auth":"b"}}`, loggedIn: true, wantStatus: 400, wantCode: "invalid_request"},
@@ -88,6 +91,7 @@ func TestPushSubscriptionHandler(t *testing.T) {
 		{name: "解除", path: unsubscribePath, body: unsubscribeBody, loggedIn: true, wantStatus: 204, wantDeletes: 1},
 		{name: "解除: 許可リスト外でも 204", path: unsubscribePath, body: `{"endpoint":"https://example.com/push"}`, loggedIn: true, wantStatus: 204, wantDeletes: 1},
 		{name: "解除: 未認証", path: unsubscribePath, body: unsubscribeBody, wantStatus: 401, wantCode: "unauthorized"},
+		{name: "解除: ユーザーIDが UUID でない", path: unsubscribePath, body: unsubscribeBody, loggedIn: true, userID: "not-a-uuid", wantStatus: 401, wantCode: "unauthorized"},
 		{name: "解除: VAPID 未設定", path: unsubscribePath, body: unsubscribeBody, loggedIn: true, disabled: true, wantStatus: 503, wantCode: "push_unavailable"},
 		{name: "解除: endpoint なし", path: unsubscribePath, body: `{}`, loggedIn: true, wantStatus: 400, wantCode: "invalid_request"},
 		{name: "解除: DB 失敗", path: unsubscribePath, body: unsubscribeBody, loggedIn: true, repoErr: errors.New("private database error"), wantStatus: 500, wantCode: "internal_error", wantDeletes: 1},
@@ -101,8 +105,12 @@ func TestPushSubscriptionHandler(t *testing.T) {
 			)
 			r := gin.New()
 			if tt.loggedIn {
+				userID := tt.userID
+				if userID == "" {
+					userID = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+				}
 				r.Use(func(c *gin.Context) {
-					c.Set("authUser", middleware.AuthUser{ID: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"})
+					c.Set("authUser", middleware.AuthUser{ID: userID})
 					c.Next()
 				})
 			}

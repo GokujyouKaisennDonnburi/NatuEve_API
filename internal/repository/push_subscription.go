@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 
+	"github.com/google/uuid"
+
 	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/model"
 )
 
@@ -14,7 +16,7 @@ type PushSubscriptionRepository interface {
 	Upsert(ctx context.Context, sub model.PushSubscription) error
 	// DeleteByProfileAndEndpoint は profileID の行のうち endpoint が一致する行を削除する。
 	// 該当する行がなくてもエラーにしない。
-	DeleteByProfileAndEndpoint(ctx context.Context, profileID, endpoint string) error
+	DeleteByProfileAndEndpoint(ctx context.Context, profileID uuid.UUID, endpoint string) error
 }
 
 type pushSubscriptionPostgres struct {
@@ -37,16 +39,16 @@ func (r *pushSubscriptionPostgres) Upsert(ctx context.Context, sub model.PushSub
 			expiration_time = EXCLUDED.expiration_time,
 			updated_at      = now()`
 	if _, err := r.db.ExecContext(ctx, query,
-		sub.ProfileID, sub.Endpoint, sub.P256dh, sub.Auth, sub.ExpirationTime,
+		sub.ProfileID.String(), sub.Endpoint, sub.P256dh, sub.Auth, sub.ExpirationTime,
 	); err != nil {
 		return fmt.Errorf("upsert push subscription: %w", err)
 	}
 	return nil
 }
 
-func (r *pushSubscriptionPostgres) DeleteByProfileAndEndpoint(ctx context.Context, profileID, endpoint string) error {
+func (r *pushSubscriptionPostgres) DeleteByProfileAndEndpoint(ctx context.Context, profileID uuid.UUID, endpoint string) error {
 	const query = `DELETE FROM push_subscriptions WHERE profile_id = $1 AND endpoint = $2`
-	if _, err := r.db.ExecContext(ctx, query, profileID, endpoint); err != nil {
+	if _, err := r.db.ExecContext(ctx, query, profileID.String(), endpoint); err != nil {
 		return fmt.Errorf("delete push subscription: %w", err)
 	}
 	return nil

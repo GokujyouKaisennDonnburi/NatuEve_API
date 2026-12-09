@@ -66,7 +66,7 @@ func TestPushSubscriptionUpsert(t *testing.T) {
 
 	expiration := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	if err := repo.Upsert(ctx, model.PushSubscription{
-		ProfileID: first.String(), Endpoint: endpoint, P256dh: "p1", Auth: "a1", ExpirationTime: &expiration,
+		ProfileID: first, Endpoint: endpoint, P256dh: "p1", Auth: "a1", ExpirationTime: &expiration,
 	}); err != nil {
 		t.Fatalf("first upsert: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestPushSubscriptionUpsert(t *testing.T) {
 
 	// 同じ endpoint を別のユーザーが登録すると、行は増えずに上書きされる。
 	if err := repo.Upsert(ctx, model.PushSubscription{
-		ProfileID: second.String(), Endpoint: endpoint, P256dh: "p2", Auth: "a2",
+		ProfileID: second, Endpoint: endpoint, P256dh: "p2", Auth: "a2",
 	}); err != nil {
 		t.Fatalf("second upsert: %v", err)
 	}
@@ -104,12 +104,12 @@ func TestPushSubscriptionDeleteByProfileAndEndpoint(t *testing.T) {
 	endpoint := "https://fcm.googleapis.com/fcm/send/" + uuid.NewString()
 	cleanupTestPushSubscription(t, db, endpoint)
 
-	if err := repo.Upsert(ctx, model.PushSubscription{ProfileID: owner.String(), Endpoint: endpoint, P256dh: "p", Auth: "a"}); err != nil {
+	if err := repo.Upsert(ctx, model.PushSubscription{ProfileID: owner, Endpoint: endpoint, P256dh: "p", Auth: "a"}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 
 	// 他人の endpoint を指定しても削除されない。
-	if err := repo.DeleteByProfileAndEndpoint(ctx, other.String(), endpoint); err != nil {
+	if err := repo.DeleteByProfileAndEndpoint(ctx, other, endpoint); err != nil {
 		t.Fatalf("delete by other: %v", err)
 	}
 	if got := selectPushSubscriptions(t, db, endpoint); len(got) != 1 {
@@ -117,11 +117,11 @@ func TestPushSubscriptionDeleteByProfileAndEndpoint(t *testing.T) {
 	}
 
 	// 存在しない endpoint の削除はエラーにならない。
-	if err := repo.DeleteByProfileAndEndpoint(ctx, owner.String(), endpoint+"-missing"); err != nil {
+	if err := repo.DeleteByProfileAndEndpoint(ctx, owner, endpoint+"-missing"); err != nil {
 		t.Fatalf("delete missing: %v", err)
 	}
 
-	if err := repo.DeleteByProfileAndEndpoint(ctx, owner.String(), endpoint); err != nil {
+	if err := repo.DeleteByProfileAndEndpoint(ctx, owner, endpoint); err != nil {
 		t.Fatalf("delete by owner: %v", err)
 	}
 	if got := selectPushSubscriptions(t, db, endpoint); len(got) != 0 {
@@ -137,7 +137,7 @@ func TestPushSubscriptionCascadeOnProfileDelete(t *testing.T) {
 	endpoint := "https://fcm.googleapis.com/fcm/send/" + uuid.NewString()
 	cleanupTestPushSubscription(t, db, endpoint)
 
-	if err := repo.Upsert(ctx, model.PushSubscription{ProfileID: profileID.String(), Endpoint: endpoint, P256dh: "p", Auth: "a"}); err != nil {
+	if err := repo.Upsert(ctx, model.PushSubscription{ProfileID: profileID, Endpoint: endpoint, P256dh: "p", Auth: "a"}); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `DELETE FROM profiles WHERE id = $1`, profileID); err != nil {

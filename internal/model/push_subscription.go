@@ -1,6 +1,10 @@
 package model
 
-import "time"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 // PushSubscriptionKeys は PushSubscription.toJSON() の keys。値は base64url 文字列。
 type PushSubscriptionKeys struct {
@@ -26,7 +30,7 @@ type DeletePushSubscriptionRequest struct {
 
 // PushSubscription は保存する購読情報。
 type PushSubscription struct {
-	ProfileID      string
+	ProfileID      uuid.UUID
 	Endpoint       string
 	P256dh         string
 	Auth           string

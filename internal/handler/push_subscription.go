@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/middleware"
 	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/model"
@@ -48,6 +49,12 @@ func (h *PushSubscriptionHandler) Subscribe(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, model.NewErrorResponse("unauthorized", "認証が必要です"))
 		return
 	}
+	// 認証由来の ID は handler でパースし、不正なら 401 を返す（ADR-0010）。
+	profileID, err := uuid.Parse(authUser.ID)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, model.NewErrorResponse("unauthorized", "ユーザーIDが不正です"))
+		return
+	}
 
 	var req model.CreatePushSubscriptionRequest
 	if !bindJSON(c, &req) {
@@ -56,7 +63,7 @@ func (h *PushSubscriptionHandler) Subscribe(c *gin.Context) {
 
 	// プロフィールの存在を保証する（push_subscriptions.profile_id FK 対応）。
 	if _, err := h.profileSvc.GetOrCreate(c.Request.Context(), service.AuthenticatedUser{
-		ID:          authUser.ID,
+		ID:          profileID.String(),
 		Email:       authUser.Email,
 		DisplayName: authUser.DisplayName,
 		AvatarURL:   authUser.AvatarURL,
@@ -66,7 +73,7 @@ func (h *PushSubscriptionHandler) Subscribe(c *gin.Context) {
 		return
 	}
 
-	if err := h.svc.Subscribe(c.Request.Context(), authUser.ID, req); err != nil {
+	if err := h.svc.Subscribe(c.Request.Context(), profileID, req); err != nil {
 		h.writeError(c, err, "プッシュ通知の購読の登録に失敗しました")
 		return
 	}
@@ -96,13 +103,19 @@ func (h *PushSubscriptionHandler) Unsubscribe(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, model.NewErrorResponse("unauthorized", "認証が必要です"))
 		return
 	}
+	// 認証由来の ID は handler でパースし、不正なら 401 を返す（ADR-0010）。
+	profileID, err := uuid.Parse(authUser.ID)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, model.NewErrorResponse("unauthorized", "ユーザーIDが不正です"))
+		return
+	}
 
 	var req model.DeletePushSubscriptionRequest
 	if !bindJSON(c, &req) {
 		return
 	}
 
-	if err := h.svc.Unsubscribe(c.Request.Context(), authUser.ID, req); err != nil {
+	if err := h.svc.Unsubscribe(c.Request.Context(), profileID, req); err != nil {
 		h.writeError(c, err, "プッシュ通知の購読の解除に失敗しました")
 		return
 	}
