@@ -7,3 +7,6 @@ RELAY_CLIENT_IP_HEADER: "X-NatuEve-Client-IP"
 CORS_ALLOW_ORIGINS: "https://natueve-web-stg.natuportal.org"
 WEB_BASE_URL: "https://natueve-web-stg.natuportal.org"
 R2_PUBLIC_BASE_URL: "https://assets-dev.natuportal.org"
+# Web Push の VAPID 公開鍵・連絡先（ADR-0059）。鍵を発行したら実値を入れる（docs/Deployment.md）。
+VAPID_PUBLIC_KEY: ""
+VAPID_SUBJECT: ""

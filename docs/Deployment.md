@@ -7,6 +7,7 @@ API の独自ドメインと中継の方式は [ADR-0034](./adr/0034-api-custom-
 R2 のバケットの分け方は [ADR-0039](./adr/0039-r2-production-bucket-split.md) を参照。
 デプロイの自動化と GCP のプロジェクトの分け方は [ADR-0040](./adr/0040-github-actions-deploy-separate-gcp-projects.md) を参照。
 検証環境の Supabase とメールの送信元は [ADR-0041](./adr/0041-staging-shares-auth-mail-with-dev.md) を参照。
+Web Push（VAPID）のリマインドの構成は [ADR-0059](./adr/0059-web-push-event-reminder.md) を参照。
 料金・仕様は 2026-10 時点で各公式ページを確認した値（出典は末尾）。
 
 ## 使用するサービス
@@ -220,6 +221,32 @@ API が返す画像の URL がこれに合わないと、フロントで画像�
 - 配信ドメイン（`R2_PUBLIC_BASE_URL`）を変える: `hostname`
 - 画像のキーの形式（`buildFinalKey`）を変える: `pathname`
 
+### Web Push の VAPID 鍵
+
+リマインドの Web Push に使う VAPID 鍵は、ローカル・検証環境・本番で別々に発行する（ADR-0059）。
+鍵を作り直すと、既存の購読はすべて使えなくなる。発行した値は失くさないように保管する。
+
+```bash
+npx web-push generate-vapid-keys
+```
+
+- 発行される 2 つの値が、`VAPID_PRIVATE_KEY`（Private Key）と `VAPID_PUBLIC_KEY`（Public Key）。
+  どちらも base64url で、そのまま環境変数に使える。
+- `VAPID_SUBJECT` は Push Service 向けの連絡先。`mailto:admin@natuportal.org` の形のメールアドレス。
+- 設定先:
+  - ローカル: `.env` の `VAPID_*` 3 つ。
+  - 検証環境・本番: `VAPID_PRIVATE_KEY` は Secret Manager に登録し、
+    `VAPID_PUBLIC_KEY` と `VAPID_SUBJECT` は `deploy/cloud-run/<環境>.yaml` に書く。
+
+```bash
+# 検証環境・本番とも実行する（PROJECT_ID はその環境のプロジェクト ID）
+read -rs -p "VAPID_PRIVATE_KEY: " value; echo
+printf '%s' "$value" | gcloud secrets create VAPID_PRIVATE_KEY --data-file=- --project "$PROJECT_ID"
+gcloud secrets add-iam-policy-binding VAPID_PRIVATE_KEY --project "$PROJECT_ID" \
+  --member="serviceAccount:api-runtime@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/secretmanager.secretAccessor
+unset value
+```
+
 ## 本番の環境変数
 
 本番では `.env` を使わず、Cloud Run の環境変数として注入する。秘密情報は Secret Manager から渡す。
@@ -247,6 +274,9 @@ API が返す画像の URL がこれに合わないと、フロントで画像�
 | `R2_PUBLIC_BASE_URL` | `https://assets.natuportal.org`（変えるときは[フロントの画像の許可リスト](#フロントの画像の許可リスト)も変える） | |
 | `RESEND_API_KEY` | Resend の API キー | ○ |
 | `MAIL_FROM` | 送信元アドレス | |
+| `VAPID_PUBLIC_KEY` | Web Push の VAPID 公開鍵（非圧縮形式の P-256 公開鍵 65 バイトを base64url にしたもの）。3 つの `VAPID_*` が揃わないと購読の登録・解除 API は 503 を返し、送信も行わない（ADR-0059）。揃っているのに形式が不正な値があると起動しない | |
+| `VAPID_PRIVATE_KEY` | Web Push の VAPID 秘密鍵（P-256 の秘密鍵 32 バイトを base64url にしたもの）。鍵は環境ごとに別々に発行する。発行のしかたは [Web Push の VAPID 鍵](#web-push-の-vapid-鍵) | ○ |
+| `VAPID_SUBJECT` | Push Service 向けの連絡先（`mailto:` + メールアドレス） | |
 | `CONTACT_TO` | 運営のお問い合わせ受信先（単一メールアドレス）。未設定なら `POST /api/v1/contact` は404。申込メールには掲載せず、窓口として `{WEB_BASE_URL}/contact` を載せる（ADR-0052） | |
 | `SCHEDULER_OIDC_AUDIENCE` | Scheduler のジョブに設定した OIDC の audience（API の run.app の URL） | |
 | `SCHEDULER_SERVICE_ACCOUNT_EMAIL` | Scheduler のジョブが使うサービスアカウントのメールアドレス | |
@@ -256,8 +286,8 @@ API が返す画像の URL がこれに合わないと、フロントで画像�
   両方未設定でも起動するが、中継元を確かめず、利用者 IP も Worker のヘッダーから読まない（起動時に警告ログを出す）。
 - `RELAY_SECRET_PREVIOUS` は、`RELAY_SECRET` と同じシークレットの古いバージョンを割り当てる。
 - Secret Manager の無料枠は、アクティブなシークレットバージョン 6 つ・アクセス 1 万回／月。
-  秘密情報は中継元の秘密値を含めて 5 つなので無料枠に収まる。値の差し替え中は中継元の秘密値が 2 バージョンになり 6 つになる。
-  差し替えを終えたら古いバージョンを無効化する。
+  秘密情報は中継元の秘密値を含めて 6 つで、無料枠にちょうど収まる。値の差し替え中は中継元の秘密値が 2 バージョンになり 7 つになる。
+  超過分はアクティブなバージョンごとに課金される（1 バージョンあたり $0.06/月）ため、差し替えを終えたら古いバージョンを無効化する。
 - `DB_MAX_OPEN_CONNS` は必ず設定する。未設定でも起動するが、接続数に上限がなくなる（起動時に警告ログを出す）。
   整数でない値・2 未満の値では起動しない。値は [Supabase](#supabase) の Pool Size から決める。
 - `SCHEDULER_OIDC_AUDIENCE` と `SCHEDULER_SERVICE_ACCOUNT_EMAIL` は、どちらか一方でも未設定だと内部エンドポイントが登録されず（404）、
@@ -298,10 +328,10 @@ unset DATABASE_URL
 
 | 置き場所 | 値 |
 |---|---|
-| `deploy/cloud-run/<環境>.yaml` | `GIN_MODE`・`DB_MAX_OPEN_CONNS`・`DB_AUTO_MIGRATE`・`RELAY_CLIENT_IP_HEADER`・`CORS_ALLOW_ORIGINS`・`WEB_BASE_URL`・`R2_PUBLIC_BASE_URL` |
+| `deploy/cloud-run/<環境>.yaml` | `GIN_MODE`・`DB_MAX_OPEN_CONNS`・`DB_AUTO_MIGRATE`・`RELAY_CLIENT_IP_HEADER`・`CORS_ALLOW_ORIGINS`・`WEB_BASE_URL`・`R2_PUBLIC_BASE_URL`・`VAPID_PUBLIC_KEY`・`VAPID_SUBJECT` |
 | GitHub Environments の変数 | 下の表 |
 | GitHub Environments のシークレット | `CLOUD_RUN_SERVICE`・`SCHEDULER_OIDC_AUDIENCE`（run.app の URL を組み立てられる値）、`CLOUDFLARE_API_TOKEN` |
-| Secret Manager（環境ごとのプロジェクト） | `DATABASE_URL`・`RELAY_SECRET`・`R2_ACCESS_KEY_ID`・`R2_SECRET_ACCESS_KEY`・`RESEND_API_KEY` |
+| Secret Manager（環境ごとのプロジェクト） | `DATABASE_URL`・`RELAY_SECRET`・`R2_ACCESS_KEY_ID`・`R2_SECRET_ACCESS_KEY`・`RESEND_API_KEY`・`VAPID_PRIVATE_KEY` |
 
 GitHub Environments（`staging`・`production`）の変数:
 
@@ -362,7 +392,7 @@ GitHub Environments（`staging`・`production`）の変数:
    値は環境ごとに別にする。`RELAY_SECRET` は `openssl rand -hex 32` で作り、Worker にも同じ値を入れる（手順 8）。
 
    ```bash
-   for name in DATABASE_URL RELAY_SECRET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY RESEND_API_KEY; do
+   for name in DATABASE_URL RELAY_SECRET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY RESEND_API_KEY VAPID_PRIVATE_KEY; do
      read -rs -p "${name}: " value; echo
      printf '%s' "$value" | gcloud secrets create "$name" --data-file=- --project "$PROJECT_ID"
      gcloud secrets add-iam-policy-binding "$name" --project "$PROJECT_ID" \

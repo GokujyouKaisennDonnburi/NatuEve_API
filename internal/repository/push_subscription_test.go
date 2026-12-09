@@ -147,3 +147,28 @@ func TestPushSubscriptionCascadeOnProfileDelete(t *testing.T) {
 		t.Fatalf("プロフィール削除後も購読が残っている: 行数 = %d", len(got))
 	}
 }
+
+func TestPushSubscriptionDeleteByEndpoint(t *testing.T) {
+	db := requireTestDB(t)
+	repo := NewPushSubscriptionRepository(db)
+	ctx := context.Background()
+	owner := insertTestProfile(t, db)
+	endpoint := "https://fcm.googleapis.com/fcm/send/" + uuid.NewString()
+	cleanupTestPushSubscription(t, db, endpoint)
+
+	if err := repo.Upsert(ctx, model.PushSubscription{ProfileID: owner, Endpoint: endpoint, P256dh: "p", Auth: "a"}); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	// 存在しない endpoint の削除はエラーにならない。
+	if err := repo.DeleteByEndpoint(ctx, endpoint+"-missing"); err != nil {
+		t.Fatalf("delete missing: %v", err)
+	}
+
+	if err := repo.DeleteByEndpoint(ctx, endpoint); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if got := selectPushSubscriptions(t, db, endpoint); len(got) != 0 {
+		t.Fatalf("削除されない: 行数 = %d", len(got))
+	}
+}

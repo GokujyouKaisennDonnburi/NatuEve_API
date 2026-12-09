@@ -17,6 +17,9 @@ type PushSubscriptionRepository interface {
 	// DeleteByProfileAndEndpoint は profileID の行のうち endpoint が一致する行を削除する。
 	// 該当する行がなくてもエラーにしない。
 	DeleteByProfileAndEndpoint(ctx context.Context, profileID uuid.UUID, endpoint string) error
+	// DeleteByEndpoint は endpoint が一致する購読行を削除する。該当する行がなくてもエラーにしない。
+	// Push Service が 404 / 410 を返した購読と、expirationTime を過ぎた購読の削除で使う（ADR-0059）。
+	DeleteByEndpoint(ctx context.Context, endpoint string) error
 }
 
 type pushSubscriptionPostgres struct {
@@ -49,6 +52,14 @@ func (r *pushSubscriptionPostgres) Upsert(ctx context.Context, sub model.PushSub
 func (r *pushSubscriptionPostgres) DeleteByProfileAndEndpoint(ctx context.Context, profileID uuid.UUID, endpoint string) error {
 	const query = `DELETE FROM push_subscriptions WHERE profile_id = $1 AND endpoint = $2`
 	if _, err := r.db.ExecContext(ctx, query, profileID.String(), endpoint); err != nil {
+		return fmt.Errorf("delete push subscription: %w", err)
+	}
+	return nil
+}
+
+func (r *pushSubscriptionPostgres) DeleteByEndpoint(ctx context.Context, endpoint string) error {
+	const query = `DELETE FROM push_subscriptions WHERE endpoint = $1`
+	if _, err := r.db.ExecContext(ctx, query, endpoint); err != nil {
 		return fmt.Errorf("delete push subscription: %w", err)
 	}
 	return nil

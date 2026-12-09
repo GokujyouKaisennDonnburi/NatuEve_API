@@ -34,6 +34,11 @@ func (r *stubPushSubscriptionRepository) DeleteByProfileAndEndpoint(context.Cont
 	return r.err
 }
 
+func (r *stubPushSubscriptionRepository) DeleteByEndpoint(context.Context, string) error {
+	r.deletes++
+	return r.err
+}
+
 // stubPushProfileRepo は Upsert だけを実装するスタブ。
 // 他のメソッドは埋め込んだ nil インターフェースを経由するため、呼ばれると panic する。
 type stubPushProfileRepo struct {

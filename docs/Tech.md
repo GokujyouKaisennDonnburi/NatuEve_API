@@ -19,6 +19,10 @@ SupabaseAuth（Supabase が発行する JWT を JWKS で検証する想定。実
   複数の呼び出しやインスタンスが同時に走っても、同じ通知を同時に送ることはない。ただし、送信後に記録できなかった場合と、送信を打ち切ったが実際には届いていた場合は再送されうる（at-least-once）。
 - Resend 未設定（`RESEND_API_KEY`・`MAIL_FROM` が無い）の場合は、内部エンドポイントもワーカーも動かず、通知は outbox に溜まる。
 
+Web Push のリマインド（[ADR-0059](./adr/0059-web-push-event-reminder.md)）は outbox を通らず、
+webpush-go を使った送信クライアントで Push Service に直接送る。TTL 12 時間・Urgency normal。
+`VAPID_*` の 3 つが揃っていないときは送信を行わず、購読の登録・解除 API も 503（`push_unavailable`）を返す。
+
 
 ## 開発者向け 環境構築
 

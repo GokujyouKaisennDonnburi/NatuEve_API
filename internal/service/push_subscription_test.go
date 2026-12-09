@@ -15,7 +15,9 @@ import (
 type stubPushSubscriptionRepository struct {
 	upserted []model.PushSubscription
 	deleted  []deletedPushSubscription
-	err      error
+	// deletedByEndpoint は DeleteByEndpoint に渡した endpoint の記録。
+	deletedByEndpoint []string
+	err               error
 }
 
 func (r *stubPushSubscriptionRepository) Upsert(_ context.Context, sub model.PushSubscription) error {
@@ -30,6 +32,11 @@ type deletedPushSubscription struct {
 
 func (r *stubPushSubscriptionRepository) DeleteByProfileAndEndpoint(_ context.Context, profileID uuid.UUID, endpoint string) error {
 	r.deleted = append(r.deleted, deletedPushSubscription{profileID, endpoint})
+	return r.err
+}
+
+func (r *stubPushSubscriptionRepository) DeleteByEndpoint(_ context.Context, endpoint string) error {
+	r.deletedByEndpoint = append(r.deletedByEndpoint, endpoint)
 	return r.err
 }
 

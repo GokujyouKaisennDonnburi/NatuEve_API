@@ -8,6 +8,7 @@
 | ライブラリ | 用途 |
 |---|---|
 | [gin-gonic/gin](https://github.com/gin-gonic/gin) | HTTP ルーティング / ミドルウェア（Web フレームワーク） |
+| [SherClockHolmes/webpush-go](https://github.com/SherClockHolmes/webpush-go) | Web Push の送信（VAPID・RFC 8291 のペイロード暗号化。[ADR-0059](./adr/0059-web-push-event-reminder.md)） |
 | [joho/godotenv](https://github.com/joho/godotenv) | 開発時の `.env` 読み込み |
 | [jackc/pgx/v5](https://github.com/jackc/pgx) | PostgreSQL ドライバ（`pgx/stdlib` 経由で `database/sql` に接続） |
 | [pressly/goose/v3](https://github.com/pressly/goose) | DB マイグレーション（SQL を embed し起動時/CLI で適用。[Database.md](./Database.md)） |
