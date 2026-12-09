@@ -15,6 +15,11 @@ func TestNewRouterValidatesVAPIDConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VAPID 鍵の生成: %v", err)
 	}
+	// ペア不一致の確認用に、別の鍵ペアも生成する。
+	otherPriv, otherPub, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		t.Fatalf("VAPID 鍵の生成: %v", err)
+	}
 	const validSubject = "mailto:admin@example.com"
 
 	tests := []struct {
@@ -32,6 +37,8 @@ func TestNewRouterValidatesVAPIDConfig(t *testing.T) {
 		{"公開鍵が非圧縮形式でない", "A" + pub, priv, validSubject, "VAPID_PUBLIC_KEY"},
 		{"秘密鍵が base64url でない", pub, "not base64!", validSubject, "VAPID_PRIVATE_KEY"},
 		{"秘密鍵の長さ違い", pub, strings.Repeat("A", 31), validSubject, "VAPID_PRIVATE_KEY"},
+		{"公開鍵と秘密鍵が別のペア", otherPub, priv, validSubject, "VAPID_PUBLIC_KEY と VAPID_PRIVATE_KEY"},
+		{"秘密鍵が別のペアのもの", pub, otherPriv, validSubject, "VAPID_PUBLIC_KEY と VAPID_PRIVATE_KEY"},
 		{"subject が mailto: で始まらない", pub, priv, "admin@example.com", "VAPID_SUBJECT"},
 		{"subject がメールアドレスでない", pub, priv, "mailto:not-an-email", "VAPID_SUBJECT"},
 		{"subject に表示名がある", pub, priv, "mailto:Admin <admin@example.com>", "VAPID_SUBJECT"},

@@ -134,7 +134,7 @@ func TestPushSenderSendStatuses(t *testing.T) {
 				t.Fatalf("削除の呼び出しが違う: %v", f.repo.deletedByEndpoint)
 			}
 			if !tt.wantDelete && len(f.repo.deletedByEndpoint) != 0 {
-				t.Fatalf("削除してはいらないのに削除した: %v", f.repo.deletedByEndpoint)
+				t.Fatalf("削除してはいけないのに削除した: %v", f.repo.deletedByEndpoint)
 			}
 		})
 	}

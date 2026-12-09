@@ -2,7 +2,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdh"
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -184,6 +186,11 @@ func validateVAPIDConfig(cfg config.Config) error {
 	priv, err := decodeVAPIDBase64(cfg.VAPIDPrivateKey)
 	if err != nil || len(priv) != 32 {
 		return errors.New("VAPID_PRIVATE_KEY は P-256 の秘密鍵（32 バイト・base64url）にしてください")
+	}
+	// 公開鍵と秘密鍵が同じ鍵ペアであることを確認する（ADR-0059）。
+	key, err := ecdh.P256().NewPrivateKey(priv)
+	if err != nil || !bytes.Equal(key.PublicKey().Bytes(), pub) {
+		return errors.New("VAPID_PUBLIC_KEY と VAPID_PRIVATE_KEY は同じ鍵ペアにしてください")
 	}
 	subject, ok := strings.CutPrefix(cfg.VAPIDSubject, "mailto:")
 	if !ok {
