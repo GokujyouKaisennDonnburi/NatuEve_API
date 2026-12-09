@@ -75,3 +75,4 @@
 | [0056](./0056-event-image-order-and-thumbnail.md) | イベント画像の並び順を保存し、1 枚目を一覧のサムネイルにする | Accepted |
 | [0057](./0057-event-list-has-report.md) | イベント一覧でレポートの有無を返し、hasReport=true で絞り込めるようにする | Accepted |
 | [0058](./0058-event-date-asc-ended-last.md) | イベント一覧の開催日昇順では終了済みのイベントを後ろに並べる | Accepted |
+| [0059](./0059-web-push-event-reminder.md) | イベント前日 18 時のリマインドを Web Push（VAPID）で送り、購読はログインユーザーに紐づけて保存する | Accepted |
