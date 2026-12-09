@@ -76,6 +76,16 @@ type Config struct {
 	// SchedulerServiceAccountEmail は Cloud Scheduler が使うサービスアカウントのメールアドレス。
 	// OIDC トークンの email クレームがこの値と一致する呼び出しだけを受け付ける。
 	SchedulerServiceAccountEmail string
+	// VAPIDPublicKey・VAPIDPrivateKey・VAPIDSubject は Web Push の VAPID 鍵と連絡先（ADR-0059）。
+	// 1 つでも空なら、購読の登録・解除 API は 503（push_unavailable）を返す。
+	VAPIDPublicKey  string
+	VAPIDPrivateKey string
+	VAPIDSubject    string
+}
+
+// PushEnabled は VAPID の設定が 3 つとも揃っているかを返す（ADR-0059）。
+func (c Config) PushEnabled() bool {
+	return c.VAPIDPublicKey != "" && c.VAPIDPrivateKey != "" && c.VAPIDSubject != ""
 }
 
 // Load は環境変数から Config を構築する。
@@ -83,7 +93,7 @@ type Config struct {
 // PORT が未設定なら 8085、TRUSTED_PROXIES が未設定なら nil(直接接続のみ信頼)。
 // CORS_ALLOW_ORIGINS はカンマ区切りで、各要素の前後の空白を除き空の要素は捨てる。
 // 未設定なら http://localhost:3000 と http://localhost:8787。空の要素しかない場合は空スライスになる（起動時に NewCORS がエラーにする）。
-// RELAY_SECRET・RELAY_SECRET_PREVIOUS・RELAY_CLIENT_IP_HEADER・DB_MAX_OPEN_CONNS は前後の空白・改行を除く。
+// RELAY_SECRET・RELAY_SECRET_PREVIOUS・RELAY_CLIENT_IP_HEADER・DB_MAX_OPEN_CONNS・VAPID_* は前後の空白・改行を除く。
 func Load() Config {
 	cfg := Config{
 		Port:        os.Getenv("PORT"),
@@ -133,6 +143,9 @@ func Load() Config {
 	}
 	cfg.SchedulerOIDCAudience = os.Getenv("SCHEDULER_OIDC_AUDIENCE")
 	cfg.SchedulerServiceAccountEmail = os.Getenv("SCHEDULER_SERVICE_ACCOUNT_EMAIL")
+	cfg.VAPIDPublicKey = strings.TrimSpace(os.Getenv("VAPID_PUBLIC_KEY"))
+	cfg.VAPIDPrivateKey = strings.TrimSpace(os.Getenv("VAPID_PRIVATE_KEY"))
+	cfg.VAPIDSubject = strings.TrimSpace(os.Getenv("VAPID_SUBJECT"))
 	return cfg
 }
 

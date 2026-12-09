@@ -228,6 +228,19 @@ type NotificationRateLimitedErrorBody struct {
 	Message string `json:"message" example:"このイベントの送信回数が上限（24時間あたり5回）に達しました。しばらく待ってから再度お試しください"`
 }
 
+// PushUnavailableErrorResponse はプッシュ通知を利用できない環境でのエラー(HTTP 503)のドキュメント用レスポンス型（ADR-0059）。
+type PushUnavailableErrorResponse struct {
+	Error PushUnavailableErrorBody `json:"error"`
+}
+
+// PushUnavailableErrorBody は PushUnavailableErrorResponse のエラー本体。
+type PushUnavailableErrorBody struct {
+	// Code は機械可読なエラーコード。常に push_unavailable。
+	Code string `json:"code" example:"push_unavailable" enums:"push_unavailable"`
+	// Message は人間向けのエラーメッセージ。
+	Message string `json:"message" example:"この環境ではプッシュ通知を利用できません"`
+}
+
 // InternalErrorResponse はサーバー内部エラー(HTTP 500)のドキュメント用レスポンス型。
 type InternalErrorResponse struct {
 	Error InternalErrorBody `json:"error"`

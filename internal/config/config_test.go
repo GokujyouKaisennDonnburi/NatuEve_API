@@ -174,3 +174,33 @@ func TestLoadContactTo(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadVAPIDSettings(t *testing.T) {
+	tests := []struct {
+		name                     string
+		public, private, subject string
+		wantEnabled              bool
+	}{
+		{name: "3 つとも設定", public: "pub", private: "priv", subject: "mailto:admin@example.com", wantEnabled: true},
+		{name: "前後の空白を除く", public: " pub\n", private: "\tpriv ", subject: " mailto:admin@example.com\n", wantEnabled: true},
+		{name: "公開鍵なし", private: "priv", subject: "mailto:admin@example.com"},
+		{name: "秘密鍵なし", public: "pub", subject: "mailto:admin@example.com"},
+		{name: "連絡先なし", public: "pub", private: "priv"},
+		{name: "空白だけ", public: " ", private: " ", subject: " "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("VAPID_PUBLIC_KEY", tt.public)
+			t.Setenv("VAPID_PRIVATE_KEY", tt.private)
+			t.Setenv("VAPID_SUBJECT", tt.subject)
+
+			cfg := Load()
+			if got := cfg.PushEnabled(); got != tt.wantEnabled {
+				t.Errorf("PushEnabled() = %v, want %v", got, tt.wantEnabled)
+			}
+			if tt.wantEnabled && (cfg.VAPIDPublicKey != "pub" || cfg.VAPIDPrivateKey != "priv" || cfg.VAPIDSubject != "mailto:admin@example.com") {
+				t.Errorf("VAPID = %q / %q / %q", cfg.VAPIDPublicKey, cfg.VAPIDPrivateKey, cfg.VAPIDSubject)
+			}
+		})
+	}
+}
