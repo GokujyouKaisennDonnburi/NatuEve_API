@@ -342,6 +342,15 @@ func registerRoutes(ctx context.Context, r *gin.Engine, cfg config.Config, sqlDB
 
 	v1.POST("/reports", reportHandler.Create)
 
+	// VAPID が未設定でも登録し、handler が 503（push_unavailable）を返す（ADR-0059）。
+	if !cfg.PushEnabled() {
+		slog.Warn("VAPID_PUBLIC_KEY・VAPID_PRIVATE_KEY・VAPID_SUBJECT のいずれかが未設定のため、プッシュ通知の購読 API は 503 を返します")
+	}
+	pushSubSvc := service.NewPushSubscriptionService(repository.NewPushSubscriptionRepository(sqlDB), cfg.PushEnabled())
+	pushSubHandler := handler.NewPushSubscriptionHandler(pushSubSvc, profileSvc)
+	v1.POST("/push/subscriptions", pushSubHandler.Subscribe)
+	v1.POST("/push/subscriptions/unsubscribe", pushSubHandler.Unsubscribe)
+
 	// R2 設定がある場合のみ upload ルートを登録する（JWKS gating と同じ方針）。
 	if store != nil {
 		uploadSvc := service.NewUploadService(store)
