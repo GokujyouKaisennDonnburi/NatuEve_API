@@ -71,6 +71,7 @@ func NewPushSender(repo repository.PushSubscriptionRepository, httpClient *http.
 //
 // expirationTime を過ぎた購読には送らず、行を削除して ErrPushSubscriptionGone を返す。
 // Push Service が 404 / 410 を返したら行を削除し、ErrPushSubscriptionGone を返す。
+// 行の削除に失敗したときは、そのエラーを返す（ErrPushSubscriptionGone ではない）。
 // 一時的な失敗（5xx・ネットワークエラー）はエラーとして返す。リトライはしない（ADR-0059 決定 5）。
 func (s *PushSender) Send(ctx context.Context, sub model.PushSubscription, msg PushMessage) error {
 	if sub.ExpirationTime != nil && !sub.ExpirationTime.After(time.Now()) {

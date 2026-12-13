@@ -34,7 +34,7 @@ func TestNewRouterValidatesVAPIDConfig(t *testing.T) {
 		{"正常な鍵は起動する", pub, priv, validSubject, ""},
 		{"公開鍵が base64url でない", "not base64!", priv, validSubject, "VAPID_PUBLIC_KEY"},
 		{"公開鍵の長さ違い", strings.Repeat("A", 64), priv, validSubject, "VAPID_PUBLIC_KEY"},
-		{"公開鍵が非圧縮形式でない", "A" + pub, priv, validSubject, "VAPID_PUBLIC_KEY"},
+		{"公開鍵が非圧縮形式でない", "A" + pub[1:], priv, validSubject, "VAPID_PUBLIC_KEY"},
 		{"秘密鍵が base64url でない", pub, "not base64!", validSubject, "VAPID_PRIVATE_KEY"},
 		{"秘密鍵の長さ違い", pub, strings.Repeat("A", 31), validSubject, "VAPID_PRIVATE_KEY"},
 		{"公開鍵と秘密鍵が別のペア", otherPub, priv, validSubject, "VAPID_PUBLIC_KEY と VAPID_PRIVATE_KEY"},
