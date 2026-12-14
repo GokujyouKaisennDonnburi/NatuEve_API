@@ -2,13 +2,17 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdh"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
 	netmail "net/mail"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -55,6 +59,9 @@ func NewRouter(ctx context.Context, cfg config.Config, sqlDB *sql.DB) (*gin.Engi
 	}
 	if err := validateContactTo(cfg.ContactTo); err != nil {
 		return nil, nil, fmt.Errorf("CONTACT_TO: %w", err)
+	}
+	if err := validateVAPIDConfig(cfg); err != nil {
+		return nil, nil, err
 	}
 
 	// gin.Default() の代わりに slog 連携のロガー/リカバリを使う。
@@ -163,6 +170,45 @@ func validateWebBaseURL(raw string) error {
 		return errors.New("query and fragment are not allowed")
 	}
 	return nil
+}
+
+// validateVAPIDConfig は Web Push の VAPID 設定を検証する（ADR-0059）。
+// 3 つのうち 1 つでも未設定のときは何もしない（購読 API は 503 を返し、起動時に警告ログが出る）。
+// 3 つとも揃っているのに値の形式が不正なときはエラーを返す（CORS_ALLOW_ORIGINS の不正と同じ扱い）。
+func validateVAPIDConfig(cfg config.Config) error {
+	if !cfg.PushEnabled() {
+		return nil
+	}
+	pub, err := decodeVAPIDBase64(cfg.VAPIDPublicKey)
+	if err != nil || len(pub) != 65 || pub[0] != 0x04 {
+		return errors.New("VAPID_PUBLIC_KEY は非圧縮形式の P-256 公開鍵（先頭 0x04 の 65 バイト・base64url）にしてください")
+	}
+	priv, err := decodeVAPIDBase64(cfg.VAPIDPrivateKey)
+	if err != nil || len(priv) != 32 {
+		return errors.New("VAPID_PRIVATE_KEY は P-256 の秘密鍵（32 バイト・base64url）にしてください")
+	}
+	// 公開鍵と秘密鍵が同じ鍵ペアであることを確認する（ADR-0059）。
+	key, err := ecdh.P256().NewPrivateKey(priv)
+	if err != nil || !bytes.Equal(key.PublicKey().Bytes(), pub) {
+		return errors.New("VAPID_PUBLIC_KEY と VAPID_PRIVATE_KEY は同じ鍵ペアにしてください")
+	}
+	subject, ok := strings.CutPrefix(cfg.VAPIDSubject, "mailto:")
+	if !ok {
+		return errors.New("VAPID_SUBJECT は mailto: で始まるメールアドレスにしてください")
+	}
+	address, err := netmail.ParseAddress(subject)
+	if err != nil || address.Address != subject {
+		return errors.New("VAPID_SUBJECT は mailto: の後に単一のメールアドレスを指定してください（表示名・複数の宛先は不可）")
+	}
+	return nil
+}
+
+// decodeVAPIDBase64 は base64url の s をデコードする。パディングの有無は問わない。
+func decodeVAPIDBase64(s string) ([]byte, error) {
+	if b, err := base64.URLEncoding.DecodeString(s); err == nil {
+		return b, nil
+	}
+	return base64.RawURLEncoding.DecodeString(s)
 }
 
 // join のレートリミット設定。参加申込は匿名で叩けるため、同一 IP からの
