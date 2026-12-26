@@ -49,6 +49,7 @@ jobs:
 
       # --auto は付けない。権限が ask になる操作は拒否される
       - name: Run review
+        shell: bash
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
