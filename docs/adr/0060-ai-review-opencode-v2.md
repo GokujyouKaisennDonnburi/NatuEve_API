@@ -31,6 +31,7 @@ AI レビューは公式 Action `anomalyco/opencode/github` で動かしてい�
 
 ### トレードオフ・制約
 - プロンプトの組み立てと投稿を自分たちで保守する
+- プロンプトの組み立ては `gh pr view`（GraphQL）に依存する。bot のコメントの login は `[bot]` が付かない `github-actions` になる（REST では `github-actions[bot]`）
 - 版の更新は手動になる
 - `/opencode` などのメンションでの起動は対象外（使っていない）
 - エージェントのジョブには `OPENCODE_API_KEY` が残る

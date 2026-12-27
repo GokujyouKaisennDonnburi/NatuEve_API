@@ -4,10 +4,10 @@ mode: primary
 temperature: 0.1
 permission:
   edit: deny
-  # 利用者への入力要求が出ると、CI では実行がエラーで終わる
+  # 非対話 run では question は取消しになる。取消しを経た余計な往復を避けるため deny にする
   websearch: deny
   question: deny
-  # リポジトリ外のパスは既定で ask になり、CI では応答待ちのまま止まる。許可するパス以外は deny にする
+  # リポジトリ外のパスは既定で ask になり、非対話 run では Reject される。許可するパス以外は deny にする
   external_directory:
     "*": deny
     "/tmp/opencode/*": allow
