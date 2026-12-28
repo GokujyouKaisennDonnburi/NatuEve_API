@@ -58,7 +58,7 @@ jobs:
             < "$RUNNER_TEMP/prompt.md" | tee "$RUNNER_TEMP/events.jsonl"
 
       # 最後のメッセージのうち、見出しから後ろをレビュー本文とする。
-      # reviewed-sha（40 桁）が 1 個だけで、PR の先頭コミットと一致しない本文は失敗にする
+      # reviewed-sha（40 桁）が PR の先頭コミットと一致するもの 1 個だけの本文を通し、それ以外は失敗にする
       - name: Extract review
         shell: bash
         env:
