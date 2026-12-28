@@ -9,20 +9,25 @@ concurrency:
   group: opencode-review-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+# エージェントを動かす review ジョブは読み取り権限だけを持ち、投稿は comment ジョブが行う（ADR-0060）。
 jobs:
   review:
     runs-on: ubuntu-latest
-    if: github.event.pull_request.draft == false
-    # 権限の確認待ちなどで止まったときに、6 時間（既定の上限）待たずに失敗させる
+    # fork からの PR にはシークレットが渡らないため実行しない
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    # 応答が返らないときに、6 時間（既定の上限）待たずに失敗させる
     timeout-minutes: 15
-    # use_github_token: true のため OIDC は使われず id-token: write は不要
     permissions:
       contents: read
-      pull-requests: write
-      issues: write
+      pull-requests: read
     steps:
+      # review エージェントは HEAD を PR の先頭コミットとして扱う
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-go@v5
@@ -30,13 +35,68 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - uses: anomalyco/opencode/github@e3c4eb242585dcd77be1a867391b7c25fd47ce52 # v1.19.3
+      - name: Install opencode
+        shell: bash
+        run: |
+          curl -fsSL https://opencode.ai/install | bash -s -- --version 2.6.7
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+
+      - name: Build prompt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: .github/scripts/ai-review-prompt.sh "$PR_NUMBER" > "$RUNNER_TEMP/prompt.md"
+
+      # --auto は付けない。権限が ask になる操作は拒否される
+      - name: Run review
+        shell: bash
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # v1.19.3 の Action は agent 入力を読まず、設定の default_agent（未設定なら build）を使う
-          OPENCODE_CONFIG_CONTENT: '{"default_agent":"review"}'
+        run: |
+          opencode run --standalone --archived --format json \
+            --agent review --model 'opencode-go/glm-5.3-flash#max' \
+            < "$RUNNER_TEMP/prompt.md" | tee "$RUNNER_TEMP/events.jsonl"
+
+      # 最後のメッセージのうち、見出しから後ろをレビュー本文とする。
+      # reviewed-sha（40 桁）が PR の先頭コミットと一致するもの 1 個だけの本文を通し、それ以外は失敗にする
+      - name: Extract review
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          jq -rs '
+            map(select(.type == "text"))
+            | (last.part.messageID) as $id
+            | map(select(.part.messageID == $id).part.text)
+            | join("\n")
+          ' "$RUNNER_TEMP/events.jsonl" | sed -n '/^# AI によるレビュー/,$p' > "$RUNNER_TEMP/review.md"
+          markers=$(grep -oE '<!-- reviewed-sha: [0-9a-f]{40} -->' "$RUNNER_TEMP/review.md" || true)
+          if [ "$markers" != "<!-- reviewed-sha: $HEAD_SHA -->" ]; then
+            echo "::error::レビュー本文を取り出せないか、reviewed-sha が不正です"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
         with:
-          model: opencode-go/glm-5.3-flash
-          variant: max
-          use_github_token: true
+          name: ai-review
+          path: ${{ runner.temp }}/review.md
+
+  comment:
+    needs: review
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ai-review
+
+      - name: Post comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          printf '\n[github run](%s/%s/actions/runs/%s)\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> review.md
+          gh pr comment "$PR_NUMBER" --body-file review.md

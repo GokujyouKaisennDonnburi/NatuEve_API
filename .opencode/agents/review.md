@@ -4,7 +4,10 @@ mode: primary
 temperature: 0.1
 permission:
   edit: deny
-  # リポジトリ外のパスは既定で ask になり、CI では応答待ちのまま止まる。許可するパス以外は deny にする
+  # 非対話 run では question は取消しになる。取消しを経た余計な往復を避けるため deny にする
+  websearch: deny
+  question: deny
+  # リポジトリ外のパスは既定で ask になり、非対話 run では Reject される。許可するパス以外は deny にする
   external_directory:
     "*": deny
     "/tmp/opencode/*": allow
@@ -89,12 +92,10 @@ CI（`.github/workflows/ci.yml`）が `make swag-check` / `make vet` / `make lin
 各項目には出典と確認日を併記し、追記時も同じ形式に従うこと。
 
 - `claude-sonnet-5` は現行の正式な Claude モデル ID である（Claude 5 ファミリーは 2026 年に公開済み。出典: Anthropic 公式モデル一覧 https://docs.claude.com/en/docs/about-claude/models/overview 、2026-07-06 確認）
-- opencode GitHub Action（v1.19.3）は `agent` 入力を読まない。使われるエージェントは設定の `default_agent` で決まり、未設定なら `build` になる（出典: github.handler.ts の "agent is omitted - server will use default_agent from config or fall back to \"build\"" https://github.com/anomalyco/opencode/blob/e3c4eb242585dcd77be1a867391b7c25fd47ce52/packages/opencode/src/cli/cmd/github.handler.ts 、2026-10-18 確認）
+- このレビューは OpenCode v2 の `opencode run --agent review --model <provider/model#variant>` で実行している。公式の GitHub Action は廃止されている（出典: `opencode run --help`（2.6.7）、https://github.com/anomalyco/opencode/pull/59032 、2026-12-27 確認）
 - 環境変数 `OPENCODE_CONFIG_CONTENT` に JSON を渡すと、実行時に opencode の設定を上書きできる。`default_agent` に指定するエージェントは primary である必要がある（出典: https://opencode.ai/docs/config/ 、2026-10-18 確認）
-- opencode GitHub Action で `use_github_token: true` の場合、OIDC トークン交換はスキップされるため `id-token: write` 権限は不要である（出典: action.yml の use_github_token 説明 "When true, skips OIDC and uses the GITHUB_TOKEN env var." https://github.com/anomalyco/opencode/blob/dev/github/action.yml 、2026-07-06 確認）
 - `secrets` コンテキストは GitHub Actions の job レベル `if` 式では参照できない（`Unrecognized named-value: 'secrets'` になる。出典: https://github.com/actions/runner/issues/520 、2026-07-06 確認）
 - `opencode-go/glm-5.3-flash` は opencode Go の正式なモデル ID であり、variant は `low` / `high` / `max` の 3 つである（出典: https://opencode.ai/docs/go/ 、`opencode models opencode-go --verbose` の出力、2026-10-18 確認）
-- opencode GitHub Action には推論強度を指定する `variant` 入力がある（出典: action.yml の variant 説明 "Model variant for provider-specific reasoning effort (e.g., high, max, minimal)" https://github.com/anomalyco/opencode/blob/dev/github/action.yml 、2026-10-18 確認）
 
 ## 変更した場所ごとの確認項目
 
