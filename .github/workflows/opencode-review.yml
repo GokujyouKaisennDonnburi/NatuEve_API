@@ -57,9 +57,12 @@ jobs:
             --agent review --model 'opencode-go/glm-5.3-flash#max' \
             < "$RUNNER_TEMP/prompt.md" | tee "$RUNNER_TEMP/events.jsonl"
 
-      # 最後のメッセージのうち、見出しから後ろをレビュー本文とする
+      # 最後のメッセージのうち、見出しから後ろをレビュー本文とする。
+      # reviewed-sha（40 桁）が 1 個だけで、PR の先頭コミットと一致しない本文は失敗にする
       - name: Extract review
         shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           jq -rs '
             map(select(.type == "text"))
@@ -67,8 +70,9 @@ jobs:
             | map(select(.part.messageID == $id).part.text)
             | join("\n")
           ' "$RUNNER_TEMP/events.jsonl" | sed -n '/^# AI によるレビュー/,$p' > "$RUNNER_TEMP/review.md"
-          if ! grep -q '<!-- reviewed-sha: ' "$RUNNER_TEMP/review.md"; then
-            echo "::error::レビュー本文を取り出せませんでした"
+          markers=$(grep -oE '<!-- reviewed-sha: [0-9a-f]{40} -->' "$RUNNER_TEMP/review.md" || true)
+          if [ "$markers" != "<!-- reviewed-sha: $HEAD_SHA -->" ]; then
+            echo "::error::レビュー本文を取り出せないか、reviewed-sha が不正です"
             exit 1
           fi
 
