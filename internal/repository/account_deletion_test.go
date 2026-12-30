@@ -292,3 +292,88 @@ func TestAccountDeletionIsDeleted(t *testing.T) {
 		})
 	}
 }
+
+// TestAccountDeletionReregistered は、同じメールアドレスで再登録した人の申込を、
+// 古いアカウントの匿名化で消さないことを検証する（ADR-0061）。
+func TestAccountDeletionReregistered(t *testing.T) {
+	db := requireTestDB(t)
+	ctx := context.Background()
+	repo := NewAccountDeletionRepository(db)
+
+	tests := []struct {
+		name       string
+		newDeleted bool // 再登録したアカウントも匿名化済みか
+		wantRows   int
+	}{
+		{name: "再登録したアカウントが有効なら残す", wantRows: 1},
+		{name: "再登録したアカウントも削除済みなら消す", newDeleted: true, wantRows: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			owner := insertTestProfile(t, db)
+			oldID := insertTestProfile(t, db)
+			newID := insertTestProfile(t, db)
+			mail := oldID.String() + "@example.com"
+			mustExec(t, db, `UPDATE profiles SET email = upper($2) WHERE id = $1`, newID, mail)
+			if tt.newDeleted {
+				mustExec(t, db, `UPDATE profiles SET deleted_at = now() WHERE id = $1`, newID)
+			}
+			eventID := insertTestEventAt(t, db, owner, time.Now().Add(48*time.Hour))
+			insertTestMemberRow(t, db, eventID, uuid.NullUUID{}, mail, model.EventMemberStatusConfirmed)
+			mustExec(t, db, `INSERT INTO event_notification_outbox(event_id, recipient_kind, recipient_email, subject, body) VALUES($1, 'email', $2, 's', 'b')`, eventID, mail)
+
+			if err := repo.Anonymize(ctx, oldID); err != nil {
+				t.Fatalf("Anonymize: %v", err)
+			}
+			if got := countRows(t, db, `SELECT COUNT(*) FROM event_members WHERE event_id = $1`, eventID); got != tt.wantRows {
+				t.Errorf("ゲスト申込 = %d, want %d", got, tt.wantRows)
+			}
+			if got := countOutboxRowsForEvent(t, db, eventID); got != tt.wantRows {
+				t.Errorf("申込メール = %d, want %d", got, tt.wantRows)
+			}
+		})
+	}
+}
+
+// TestAccountDeletionDuringJoin は、events のロック待ちの間に匿名化された申込が登録されないことを検証する（ADR-0061）。
+func TestAccountDeletionDuringJoin(t *testing.T) {
+	db := requireTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	owner := insertTestProfile(t, db)
+	user := insertTestProfile(t, db)
+	eventID := insertTestEventAt(t, db, owner, time.Now().Add(48*time.Hour))
+
+	blocker, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = blocker.Rollback() }()
+	if _, err := blocker.ExecContext(ctx, `SELECT 1 FROM events WHERE id = $1 FOR UPDATE`, eventID); err != nil {
+		t.Fatalf("lock event: %v", err)
+	}
+
+	joined := make(chan error, 1)
+	go func() {
+		_, err := NewEventJoinRepository(db).Join(ctx, &model.EventMember{
+			EventID: eventID, ProfileID: uuid.NullUUID{UUID: user, Valid: true},
+			Username: "本名太郎", MailAddress: user.String() + "@example.com",
+			PartySize: 1, Status: model.EventMemberStatusConfirmed,
+		}, model.JoinNotification{})
+		joined <- err
+	}()
+
+	if err := NewAccountDeletionRepository(db).Anonymize(ctx, user); err != nil {
+		t.Fatalf("Anonymize: %v", err)
+	}
+	if err := blocker.Rollback(); err != nil {
+		t.Fatalf("release event: %v", err)
+	}
+	if err := <-joined; !errors.Is(err, ErrProfileDeleted) {
+		t.Errorf("Join() error = %v, want ErrProfileDeleted", err)
+	}
+	if got := countRows(t, db, `SELECT COUNT(*) FROM event_members WHERE event_id = $1`, eventID); got != 0 {
+		t.Errorf("申込 = %d, want 0", got)
+	}
+}

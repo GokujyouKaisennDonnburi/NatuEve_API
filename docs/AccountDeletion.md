@@ -81,14 +81,33 @@ Supabase のプロジェクトは **Auth 用** と **DB 用** の 2 つに分か
    `total` に近い数になったら、本番と検証環境のプロジェクトを取り違えている。
    このまま進めると、有効な利用者の個人情報が消える。必ず中止する。
 
-4. 再送する（Auth 用）。
+4. 削除した後にゲストで申し込んだ人がいないか確かめる（DB 用）。
+   同じメールアドレスのゲスト申込のうち、終わっていないイベントのものが出る。
+
+   ```sql
+   select p.id as profile_id, e.title, e.event_date, m.created_at as applied_at
+   from profiles p
+   join event_members m on m.profile_id is null and lower(m.mail_address) = lower(p.email)
+   join events e on e.id = m.event_id
+   where p.id = any(string_to_array('<手順 2 の deleted_ids>', ',')::uuid[])
+     and e.end_date > now()
+     and not exists (
+       select 1 from profiles q
+       where q.id <> p.id and q.deleted_at is null and lower(q.email) = lower(p.email)
+     );
+   ```
+
+   `applied_at` がアカウントを削除した日より後なら、本人が参加するつもりの申込の可能性がある。
+   手順 5 を行うと取り消されるため、そのイベントが終わるまで、その ID を除いて再送する。
+
+5. 再送する（Auth 用）。
 
    ```sql
    select id, natueve_private.notify_user_deleted(id)
    from unnest(string_to_array('<手順 2 の deleted_ids>', ',')::uuid[]) as t(id);
    ```
 
-5. 手順 1・2 をもう一度行い、`deleted` が 0 になったことを確かめる。
+6. 手順 1・2 をもう一度行い、`deleted` が 0（手順 4 で除いた人がいれば、その人数）になったことを確かめる。
 
 ## 初期設定（環境ごとに 1 回）
 

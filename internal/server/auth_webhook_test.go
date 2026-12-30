@@ -2,13 +2,18 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/MicahParks/jwkset"
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
 	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/repository"
@@ -89,5 +94,71 @@ func TestNewRouterRejectsShortAuthWebhookSecret(t *testing.T) {
 	cfg.AuthWebhookSecret = strings.Repeat("a", 31)
 	if _, _, err := NewRouter(context.Background(), cfg, newFailingDB(t)); err == nil {
 		t.Error("NewRouter() error = nil, want 31 バイトの AUTH_WEBHOOK_SECRET を拒否するエラー")
+	}
+}
+
+// TestAuthenticatedRoutesCheckDeletedAccount は、認証付きのルートがアカウントの状態を確かめることを検証する（ADR-0061）。
+// DB に接続できないため、確かめるルートは専用のメッセージの 500 で止まる。
+func TestAuthenticatedRoutesCheckDeletedAccount(t *testing.T) {
+	const kid = "test-supabase-key"
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("RSA 鍵生成に失敗: %v", err)
+	}
+	jwk, err := jwkset.NewJWKFromKey(key, jwkset.JWKOptions{
+		Metadata: jwkset.JWKMetadataOptions{KID: kid, ALG: jwkset.AlgRS256, USE: jwkset.UseSig},
+	})
+	if err != nil {
+		t.Fatalf("JWK 生成に失敗: %v", err)
+	}
+	storage := jwkset.NewMemoryStorage()
+	if err := storage.KeyWrite(context.Background(), jwk); err != nil {
+		t.Fatalf("JWK 登録に失敗: %v", err)
+	}
+	jwksJSON, err := storage.JSONPublic(context.Background())
+	if err != nil {
+		t.Fatalf("JWKS JSON 生成に失敗: %v", err)
+	}
+	jwksServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(jwksJSON)
+	}))
+	t.Cleanup(jwksServer.Close)
+
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+		"sub": uuid.NewString(),
+		"aud": "authenticated",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	})
+	token.Header["kid"] = kid
+	signed, err := token.SignedString(key)
+	if err != nil {
+		t.Fatalf("トークン署名に失敗: %v", err)
+	}
+
+	cfg := testConfig()
+	cfg.SupabaseJWKSURL = jwksServer.URL
+	cfg.SupabaseJWTAudience = "authenticated"
+	r, _, err := NewRouter(context.Background(), cfg, newFailingDB(t))
+	if err != nil {
+		t.Fatalf("NewRouter() returned error: %v", err)
+	}
+
+	tests := []struct {
+		name, method, path string
+	}{
+		{name: "認証必須のルート", method: http.MethodGet, path: "/api/v1/me"},
+		{name: "認証任意のルート", method: http.MethodPost, path: "/api/v1/events/" + uuid.NewString() + "/join"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, tt.path, strings.NewReader("{}"))
+			req.Header.Set("Authorization", "Bearer "+signed)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "アカウントの状態の確認に失敗しました") {
+				t.Errorf("status = %d, body = %s, want アカウントの状態の確認で止まる", w.Code, w.Body.String())
+			}
+		})
 	}
 }

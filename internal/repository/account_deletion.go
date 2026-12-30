@@ -16,6 +16,7 @@ type AccountDeletionRepository interface {
 	// Anonymize は profileID の個人情報を1トランザクションで消す。
 	//
 	// 対象の申込は、profile_id が一致する行と、同じメールアドレスのゲスト申込（profile_id が NULL）。
+	// 同じメールアドレスの有効なプロフィールが他にある（再登録した）場合、ゲスト申込と申込メールは対象にしない。
 	//   - 開催前（event_date が未来）の申込と未確定の申込: 削除する。ログイン参加には leave ログを残す
 	//   - それ以外の申込: 人数を残し、名前とメールアドレスを置き換える
 	//   - 本人宛ての申込メールと、本人が出した欠席連絡メールの outbox 行: 送信状態を問わず削除する
@@ -51,9 +52,9 @@ func (r *accountDeletionPostgres) IsDeleted(ctx context.Context, profileID uuid.
 
 // Anonymize は profileID の個人情報を1トランザクションで消す。
 //
-// ロックは profiles（FOR NO KEY UPDATE）→ events（ID 順に FOR UPDATE）→ event_members の順に取る。
-// 申込・取消・欠席連絡は events を先にロックし、profiles には FK の FOR KEY SHARE しか取らないため、
-// 互いに待ち合ってデッドロックにならない。
+// ロックは events（ID 順に FOR UPDATE）→ profiles（FOR NO KEY UPDATE）→ event_members の順に取る。
+// Join も events → profiles（FOR SHARE）の順に取るため、処理中の申込は、確定を待ってから匿名化するか、
+// 匿名化の後に ErrProfileDeleted になる。
 func (r *accountDeletionPostgres) Anonymize(ctx context.Context, profileID uuid.UUID) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -61,19 +62,26 @@ func (r *accountDeletionPostgres) Anonymize(ctx context.Context, profileID uuid.
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	const lockProfile = `SELECT email FROM profiles WHERE id = $1 FOR NO KEY UPDATE`
+	const selectEmail = `SELECT email FROM profiles WHERE id = $1`
 
 	var email string
-	err = tx.QueryRowContext(ctx, lockProfile, profileID).Scan(&email)
+	err = tx.QueryRowContext(ctx, selectEmail, profileID).Scan(&email)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("profile %s: %w", profileID, ErrProfileNotFound)
 	}
 	if err != nil {
-		return fmt.Errorf("lock profile: %w", err)
+		return fmt.Errorf("select profile: %w", err)
 	}
 
+	// 同じメールアドレスの有効なプロフィールが他に無い。$1 は profileID、$2 はメールアドレス。
+	const notReregistered = `NOT EXISTS (
+		SELECT 1 FROM profiles p
+		WHERE p.id <> $1 AND p.deleted_at IS NULL AND lower(p.email) = lower($2)
+	)`
+
 	// 他人が同じメールアドレスを入力したログイン申込（profile_id が別の値）は対象にしない。
-	const ownMember = `(m.profile_id = $1 OR (m.profile_id IS NULL AND lower(m.mail_address) = lower($2)))`
+	const ownMember = `(m.profile_id = $1 OR (
+		m.profile_id IS NULL AND lower(m.mail_address) = lower($2) AND ` + notReregistered + `))`
 
 	steps := []struct {
 		name  string
@@ -88,6 +96,11 @@ func (r *accountDeletionPostgres) Anonymize(ctx context.Context, profileID uuid.
 			ORDER BY e.id
 			FOR UPDATE`,
 			args: []any{profileID, email},
+		},
+		{
+			name:  "lock profile",
+			query: `SELECT 1 FROM profiles WHERE id = $1 FOR NO KEY UPDATE`,
+			args:  []any{profileID},
 		},
 		{
 			name: "cancel upcoming applications",
@@ -121,8 +134,9 @@ func (r *accountDeletionPostgres) Anonymize(ctx context.Context, profileID uuid.
 			DELETE FROM event_notification_outbox
 			WHERE purpose = 'event'
 			AND recipient_kind = 'email'
-			AND lower(recipient_email) = lower($1)`,
-			args: []any{email},
+			AND lower(recipient_email) = lower($2)
+			AND ` + notReregistered,
+			args: []any{profileID, email},
 		},
 		{
 			// 欠席連絡のログと outbox は同じトランザクションの now() で作られ、created_at が一致する。
