@@ -28,6 +28,9 @@ var ErrEventAlreadyCancelled = errors.New("event already cancelled")
 // メールアドレスの空文字を含む。
 var ErrOrganizerEmailNotFound = errors.New("organizer email not found")
 
+// ErrOrganizerDeleted はイベントの主催者のアカウントが削除済みで、送信先が無い場合に返されるエラー（ADR-0061）。
+var ErrOrganizerDeleted = errors.New("organizer deleted")
+
 // nullInt32 は 0 を NULL として扱う（未設定を表す）。
 // capacity は定員数であり int32 の範囲内であることが仕様上保証されているため変換する。
 func nullInt32(n int) sql.NullInt32 {
@@ -109,6 +112,7 @@ type EventRepository interface {
 	// イベントが存在しない場合は ErrEventNotFound を、主催者プロフィールが存在しない
 	// （profile_id NULL または profiles 行なし）・メールアドレスが空の場合は
 	// ErrOrganizerEmailNotFound を %w でラップして返す。
+	// 主催者のアカウントが削除済みの場合は ErrOrganizerDeleted を %w でラップして返す（ADR-0061）。
 	GetOrganizerEmail(ctx context.Context, eventID uuid.UUID) (string, error)
 	// ListSitemapEvents は取りやめ済みを除くイベントの ID と更新日時を updated_at の降順、
 	// 同時刻は id の昇順で最大 limit 件取得する（ADR-0042, ADR-0043, ADR-0054）。
@@ -863,18 +867,24 @@ func (r *eventPostgres) CancelWithNotification(ctx context.Context, eventID uuid
 // 主催者プロフィールが存在しない場合も行が消えないよう LEFT JOIN で受ける。
 func (r *eventPostgres) GetOrganizerEmail(ctx context.Context, eventID uuid.UUID) (string, error) {
 	const query = `
-	SELECT p.email
+	SELECT p.email, p.deleted_at IS NOT NULL
 	FROM events e
 	LEFT JOIN profiles p ON p.id = e.profile_id
 	WHERE e.id = $1
 	`
 
-	var email sql.NullString
-	if err := r.db.QueryRowContext(ctx, query, eventID.String()).Scan(&email); err != nil {
+	var (
+		email   sql.NullString
+		deleted bool
+	)
+	if err := r.db.QueryRowContext(ctx, query, eventID.String()).Scan(&email, &deleted); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", fmt.Errorf("event %s: %w", eventID, ErrEventNotFound)
 		}
 		return "", fmt.Errorf("get organizer email: %w", err)
+	}
+	if deleted {
+		return "", fmt.Errorf("event %s: %w", eventID, ErrOrganizerDeleted)
 	}
 	if !email.Valid || email.String == "" {
 		return "", fmt.Errorf("event %s: %w", eventID, ErrOrganizerEmailNotFound)

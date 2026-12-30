@@ -183,7 +183,7 @@ type EventJoinRepository interface {
 	Absence(ctx context.Context, eventID, profileID uuid.UUID, reason, detail, subject, body string) (time.Time, error)
 
 	// ListRecipients は指定した eventID に参加登録済みの宛先一覧を返す。
-	// 未確定（pending）の申込は含めない（ADR-0049）。
+	// 未確定（pending）の申込（ADR-0049）と、匿名化済みの申込（ADR-0061）は含めない。
 	ListRecipients(ctx context.Context, eventID uuid.UUID) ([]model.EventRecipient, error)
 
 	// ListMembers は指定 eventID の参加者一覧を作成日時の昇順で返す。
@@ -1069,7 +1069,7 @@ func (r *eventJoinPostgres) Absence(
 }
 
 // ListRecipients は指定した eventID に参加登録済みの宛先一覧を返す。
-// 未確定（pending）の申込は通知対象に含めない（ADR-0049）。
+// 未確定（pending）の申込（ADR-0049）と、匿名化済みの申込（ADR-0061）は通知対象に含めない。
 func (r *eventJoinPostgres) ListRecipients(ctx context.Context, eventID uuid.UUID) ([]model.EventRecipient, error) {
 	// 参加登録順で返す（送信順を決定的にし、ログ・監査での追跡を容易にする）。
 	const query = `
@@ -1077,10 +1077,11 @@ func (r *eventJoinPostgres) ListRecipients(ctx context.Context, eventID uuid.UUI
 	FROM event_members
 	WHERE event_id = $1
 	AND status = 'confirmed'
+	AND NOT (starts_with(mail_address, $2) AND right(mail_address, length($3)) = $3)
 	ORDER BY created_at
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, eventID)
+	rows, err := r.db.QueryContext(ctx, query, eventID, model.DeletedEmailPrefix, model.DeletedEmailDomain)
 	if err != nil {
 		return nil, fmt.Errorf("list recipients: %w", err)
 	}

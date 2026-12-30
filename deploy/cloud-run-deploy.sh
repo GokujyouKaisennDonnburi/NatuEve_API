@@ -50,6 +50,7 @@ secrets+=",R2_ACCESS_KEY_ID=R2_ACCESS_KEY_ID:latest"
 secrets+=",R2_SECRET_ACCESS_KEY=R2_SECRET_ACCESS_KEY:latest"
 secrets+=",RESEND_API_KEY=RESEND_API_KEY:latest"
 secrets+=",VAPID_PRIVATE_KEY=VAPID_PRIVATE_KEY:latest"
+secrets+=",AUTH_WEBHOOK_SECRET=AUTH_WEBHOOK_SECRET:latest"
 if [ -n "${RELAY_SECRET_PREVIOUS_VERSION:-}" ]; then
   if [[ ! "$RELAY_SECRET_PREVIOUS_VERSION" =~ ^[1-9][0-9]*$ ]]; then
     echo "RELAY_SECRET_PREVIOUS_VERSION はバージョン番号（数字）にしてください" >&2
