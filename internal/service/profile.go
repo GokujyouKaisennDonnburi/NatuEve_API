@@ -79,6 +79,7 @@ func (s *ProfileService) GetByID(ctx context.Context, id string) (*model.Profile
 // req の各フィールドは nil なら変更せず、非 nil ならその値へ設定する。
 // これにより description は空文字へのリセットが可能。表示名は指定時に空不可。
 // 検証エラーは *ValidationError で返す（handler 層で 400 に変換）。
+// アカウントが削除済みなら ErrAccountDeleted を返す（ADR-0061）。
 func (s *ProfileService) UpdateMyProfile(ctx context.Context, userID string, req model.UpdateProfileRequest) (*model.Profile, error) {
 	// まず現在のプロフィール取得
 	p, err := s.repo.GetByID(ctx, userID)
@@ -107,6 +108,9 @@ func (s *ProfileService) UpdateMyProfile(ctx context.Context, userID string, req
 
 	// DB更新は編集専用の Update を使う（Upsert は get-or-create 用で編集値を上書きしない）。
 	if err := s.repo.Update(ctx, p); err != nil {
+		if errors.Is(err, repository.ErrProfileDeleted) {
+			return nil, ErrAccountDeleted
+		}
 		if errors.Is(err, repository.ErrProfileNotFound) {
 			return nil, ErrProfileNotFound
 		}

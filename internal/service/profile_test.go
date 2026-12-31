@@ -152,6 +152,13 @@ func TestProfileServiceUpdateMyProfile(t *testing.T) {
 		{
 			name:      "異常: 更新する直前にアカウントが削除された",
 			req:       model.UpdateProfileRequest{DisplayName: strptr("new name")},
+			updateErr: fmtWrap(repository.ErrProfileDeleted),
+			wantErr:   true,
+			wantErrIs: ErrAccountDeleted,
+		},
+		{
+			name:      "異常: Updateの対象の行が無い",
+			req:       model.UpdateProfileRequest{DisplayName: strptr("new name")},
 			updateErr: repository.ErrProfileNotFound,
 			wantErr:   true,
 			wantErrIs: ErrProfileNotFound,

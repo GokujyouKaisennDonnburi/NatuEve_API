@@ -192,6 +192,7 @@ func TestAccountDeletedReturnsUnauthorized(t *testing.T) {
 		handler gin.HandlerFunc
 	}{
 		{name: "本人プロフィール取得", handler: NewUserHandler(profileSvc).GetMe},
+		{name: "本人プロフィール更新", handler: NewUserHandler(profileSvc).UpdateMe},
 		{name: "イベント投稿", handler: eventHandler.Create},
 		{name: "参加申込", handler: eventHandler.Join},
 	}

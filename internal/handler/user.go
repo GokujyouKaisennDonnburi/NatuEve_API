@@ -126,6 +126,9 @@ func (h *UserHandler) UpdateMe(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, model.NewErrorResponse(validationCode(ve), ve.Message))
 			return
 		}
+		if writeAccountDeleted(c, err) {
+			return
+		}
 		if errors.Is(err, service.ErrProfileNotFound) {
 			c.JSON(http.StatusNotFound, model.NewErrorResponse("not_found", "プロフィールが見つかりません"))
 			return

@@ -26,7 +26,7 @@ type ProfileRepository interface {
 	// 匿名化済みの行は更新せず、ErrProfileDeleted を返す（ADR-0061）。
 	Upsert(ctx context.Context, p *model.Profile) error
 	// Update はユーザー自身によるプロフィール編集用。display_name/description を更新する。
-	// 対象が存在しない、または匿名化済み（ADR-0061）なら ErrProfileNotFound。
+	// 対象が存在しなければ ErrProfileNotFound、匿名化済みなら ErrProfileDeleted（ADR-0061）。
 	// 実行後、p に DB 上の最新状態が反映される。
 	Update(ctx context.Context, p *model.Profile) error
 }
@@ -112,7 +112,8 @@ func (r *profilePostgres) Upsert(ctx context.Context, p *model.Profile) error {
 // Update はユーザー自身によるプロフィール編集。display_name/description を更新する。
 //
 // avatar_url は Supabase 由来の値を使うためこの経路では更新しない（将来必要になれば
-// 専用の更新手段を設ける）。対象行が無い、または匿名化済みなら ErrProfileNotFound を返す。
+// 専用の更新手段を設ける）。対象行が無ければ ErrProfileNotFound、匿名化済みなら
+// ErrProfileDeleted を返す（ADR-0061）。
 func (r *profilePostgres) Update(ctx context.Context, p *model.Profile) error {
 	const query = `
 		UPDATE profiles
@@ -129,6 +130,15 @@ func (r *profilePostgres) Update(ctx context.Context, p *model.Profile) error {
 		p.ID, nullString(p.DisplayName), p.Description,
 	).Scan(&p.ID, &p.Email, &displayName, &avatarURL, &description, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
+		// 更新されないのは、行が無いか匿名化済みのとき。行があれば匿名化済み。
+		var exists bool
+		const existsQuery = `SELECT EXISTS (SELECT 1 FROM profiles WHERE id = $1)`
+		if err := r.db.QueryRowContext(ctx, existsQuery, p.ID).Scan(&exists); err != nil {
+			return fmt.Errorf("check profile exists: %w", err)
+		}
+		if exists {
+			return fmt.Errorf("update profile %s: %w", p.ID, ErrProfileDeleted)
+		}
 		return ErrProfileNotFound
 	}
 	if err != nil {

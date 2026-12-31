@@ -250,8 +250,8 @@ func TestAccountDeletionAnonymize(t *testing.T) {
 		if err := profiles.Upsert(ctx, p); !errors.Is(err, ErrProfileDeleted) {
 			t.Errorf("Upsert() error = %v, want ErrProfileDeleted", err)
 		}
-		if err := profiles.Update(ctx, p); !errors.Is(err, ErrProfileNotFound) {
-			t.Errorf("Update() error = %v, want ErrProfileNotFound", err)
+		if err := profiles.Update(ctx, p); !errors.Is(err, ErrProfileDeleted) {
+			t.Errorf("Update() error = %v, want ErrProfileDeleted", err)
 		}
 		if got := countRows(t, db, `SELECT COUNT(*) FROM profiles WHERE id = $1 AND (email = $2 OR display_name = '本名太郎')`, user, userMail); got != 0 {
 			t.Error("個人情報が書き戻された")

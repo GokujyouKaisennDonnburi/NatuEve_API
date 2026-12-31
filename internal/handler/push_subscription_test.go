@@ -39,14 +39,22 @@ func (r *stubPushSubscriptionRepository) DeleteByEndpoint(context.Context, strin
 	return r.err
 }
 
-// stubPushProfileRepo は Upsert だけを実装するスタブ。
+// stubPushProfileRepo は GetByID・Upsert・Update だけを実装するスタブ。err は Upsert と Update が返す。
 // 他のメソッドは埋め込んだ nil インターフェースを経由するため、呼ばれると panic する。
 type stubPushProfileRepo struct {
 	repository.ProfileRepository
 	err error
 }
 
+func (r *stubPushProfileRepo) GetByID(context.Context, string) (*model.Profile, error) {
+	return &model.Profile{}, nil
+}
+
 func (r *stubPushProfileRepo) Upsert(context.Context, *model.Profile) error {
+	return r.err
+}
+
+func (r *stubPushProfileRepo) Update(context.Context, *model.Profile) error {
 	return r.err
 }
 
