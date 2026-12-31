@@ -122,6 +122,10 @@ func (h *EventHandler) Join(c *gin.Context) {
 	// Service呼び出し
 	resp, err := h.joinSvc.Join(c.Request.Context(), eventID, profileID, req)
 	if err != nil {
+		if writeAccountDeleted(c, err) {
+			return
+		}
+
 		var ve *service.ValidationError
 		if errors.As(err, &ve) {
 			c.JSON(

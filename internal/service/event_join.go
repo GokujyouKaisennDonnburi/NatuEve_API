@@ -173,6 +173,8 @@ func (s *EventJoinService) Join(
 			return model.JoinEventResponse{}, &ValidationError{Message: "指定された参加者カテゴリはこのイベントに存在しません"}
 		case errors.Is(err, repository.ErrDuplicateCategory):
 			return model.JoinEventResponse{}, &ValidationError{Message: "同じ参加者カテゴリが重複しています"}
+		case errors.Is(err, repository.ErrProfileDeleted):
+			return model.JoinEventResponse{}, ErrAccountDeleted
 		}
 		return model.JoinEventResponse{}, fmt.Errorf("join event: %w", err)
 	}

@@ -57,7 +57,7 @@ func NewRelayGuard(secrets []string, clientIPHeader string, exemptPaths []string
 	}
 
 	return func(c *gin.Context) {
-		verified := relaySecretMatches(c.GetHeader(RelayAuthHeader), digests)
+		verified := secretMatches(c.GetHeader(RelayAuthHeader), digests)
 		c.Request.Header.Del(RelayAuthHeader)
 		if verified {
 			c.Next()
@@ -78,9 +78,9 @@ func NewRelayGuard(secrets []string, clientIPHeader string, exemptPaths []string
 	}, nil
 }
 
-// relaySecretMatches は got の SHA-256 が digests のいずれかと一致すれば true を返す。
+// secretMatches は got の SHA-256 が digests のいずれかと一致すれば true を返す。
 // 比較は定数時間で行い、一致しても残りの digests との比較を続ける。
-func relaySecretMatches(got string, digests [][sha256.Size]byte) bool {
+func secretMatches(got string, digests [][sha256.Size]byte) bool {
 	sum := sha256.Sum256([]byte(got))
 	matched := 0
 	for i := range digests {

@@ -106,6 +106,10 @@ const (
 	outboxProcessPath = "/internal/outbox/process"
 )
 
+// userDeletedPath は Supabase Auth がユーザーの削除を知らせるパス（ADR-0061）。
+// 中継用 Worker を通して呼ばれるため、中継元の確認から外さない。
+const userDeletedPath = "/internal/auth/user-deleted"
+
 // newRelayGuard は中継元を確認する middleware を返す（ADR-0034）。
 //
 // RELAY_SECRET と RELAY_CLIENT_IP_HEADER が両方未設定なら nil を返す（確認しない）。
@@ -308,6 +312,11 @@ func registerRoutes(ctx context.Context, r *gin.Engine, cfg config.Config, sqlDB
 		return nil, err
 	}
 
+	accountDeletionRepo := repository.NewAccountDeletionRepository(sqlDB)
+	if err := registerAuthWebhookRoutes(r, cfg, accountDeletionRepo); err != nil {
+		return nil, err
+	}
+
 	// sitemap に IP レートリミットを掛ける（ADR-0043）。
 	sitemapLimiter := middleware.NewIPRateLimiter(rate.Every(sitemapRateInterval), sitemapRateBurst).Middleware()
 	// events 一覧に IP レートリミットを掛ける。他の公開 GET には掛けない（ADR-0050）。
@@ -362,13 +371,16 @@ func registerRoutes(ctx context.Context, r *gin.Engine, cfg config.Config, sqlDB
 		return nil, err
 	}
 
+	// 削除済みのアカウントの JWT は、期限内でも受け付けない（ADR-0061）。
+	rejectDeleted := middleware.RejectDeletedAccount(accountDeletionRepo)
+
 	// join は認証任意（OptionalAuth）: ログイン時のみ profileId を記録する。
 	v1Optional := r.Group("/api/v1")
-	v1Optional.Use(verifier.OptionalAuth())
+	v1Optional.Use(verifier.OptionalAuth(), rejectDeleted)
 	v1Optional.POST("/events/:id/join", joinLimiter, eventHandler.Join)
 
 	v1 := r.Group("/api/v1")
-	v1.Use(verifier.RequireAuth())
+	v1.Use(verifier.RequireAuth(), rejectDeleted)
 
 	v1.GET("/me", userHandler.GetMe)
 	v1.PATCH("/me", userHandler.UpdateMe)
@@ -445,5 +457,22 @@ func registerInternalRoutes(ctx context.Context, r *gin.Engine, cfg config.Confi
 	}
 	outboxHandler := handler.NewOutboxHandler(ctx, outboxWorker)
 	r.POST(outboxProcessPath, verifier.RequireScheduler(), outboxHandler.Process)
+	return nil
+}
+
+// registerAuthWebhookRoutes は Supabase Auth のユーザー削除を受け取る内部エンドポイントを登録する（ADR-0061）。
+// AUTH_WEBHOOK_SECRET が未設定なら登録しない（404）。値が短すぎる場合はエラーを返す。
+func registerAuthWebhookRoutes(r *gin.Engine, cfg config.Config, repo repository.AccountDeletionRepository) error {
+	if cfg.AuthWebhookSecret == "" {
+		slog.Warn("AUTH_WEBHOOK_SECRET が未設定のため、内部エンドポイント " + userDeletedPath + " を登録しません。" +
+			"Supabase Auth でユーザーを削除しても個人情報は消えません")
+		return nil
+	}
+	guard, err := middleware.NewAuthWebhookGuard(cfg.AuthWebhookSecret)
+	if err != nil {
+		return fmt.Errorf("AUTH_WEBHOOK_SECRET: %w", err)
+	}
+	h := handler.NewAccountDeletionHandler(service.NewAccountDeletionService(repo))
+	r.POST(userDeletedPath, guard, h.UserDeleted)
 	return nil
 }

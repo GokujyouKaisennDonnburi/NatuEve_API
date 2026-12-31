@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -232,10 +233,20 @@ func (w *NotificationOutboxWorker) processOne(ctx context.Context, claim reposit
 // processOrganizer は主催者宛の outbox 1行分の送信を試みる（ADR-0031）。
 // 主催者のメールアドレスは eventRepo.GetOrganizerEmail で解決し、1通だけ送信する
 // （ADR-0004 の個別送信）。解決できない場合は pending のまま残し、次回の呼び出しで再試行する。
+// 主催者のアカウントが削除済みの場合は送信不要のため sent 扱いにする（ADR-0061）。
 func (w *NotificationOutboxWorker) processOrganizer(ctx context.Context, markCtx context.Context, claim repository.OutboxClaim) {
 	item := claim.Item()
 
 	to, err := w.eventRepo.GetOrganizerEmail(ctx, item.EventID.UUID)
+	if errors.Is(err, repository.ErrOrganizerDeleted) {
+		if err := claim.MarkSent(markCtx); err != nil {
+			slog.Error("outbox の sent 更新に失敗しました",
+				slog.String("outbox_id", item.ID.String()),
+				slog.Any("error", err),
+			)
+		}
+		return
+	}
 	if err != nil {
 		slog.Error("outbox の宛先取得に失敗しました",
 			slog.String("outbox_id", item.ID.String()),

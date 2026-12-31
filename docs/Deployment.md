@@ -8,6 +8,7 @@ R2 のバケットの分け方は [ADR-0039](./adr/0039-r2-production-bucket-spl
 デプロイの自動化と GCP のプロジェクトの分け方は [ADR-0040](./adr/0040-github-actions-deploy-separate-gcp-projects.md) を参照。
 検証環境の Supabase とメールの送信元は [ADR-0041](./adr/0041-staging-shares-auth-mail-with-dev.md) を参照。
 Web Push（VAPID）のリマインドの構成は [ADR-0059](./adr/0059-web-push-event-reminder.md) を参照。
+アカウント削除時の匿名化は [ADR-0061](./adr/0061-account-deletion-anonymize-via-auth-trigger.md)、手順は [AccountDeletion.md](./AccountDeletion.md) を参照。
 料金・仕様は 2026-10 時点で各公式ページを確認した値（出典は末尾）。
 
 ## 使用するサービス
@@ -280,13 +281,14 @@ unset value
 | `CONTACT_TO` | 運営のお問い合わせ受信先（単一メールアドレス）。未設定なら `POST /api/v1/contact` は404。申込メールには掲載せず、窓口として `{WEB_BASE_URL}/contact` を載せる（ADR-0052） | |
 | `SCHEDULER_OIDC_AUDIENCE` | Scheduler のジョブに設定した OIDC の audience（API の run.app の URL） | |
 | `SCHEDULER_SERVICE_ACCOUNT_EMAIL` | Scheduler のジョブが使うサービスアカウントのメールアドレス | |
+| `AUTH_WEBHOOK_SECRET` | Supabase Auth のユーザー削除の通知を認証する秘密値（32 バイト以上）。Auth 用プロジェクトの Vault と同じ値（[設定手順](./AccountDeletion.md#初期設定環境ごとに-1-回)。ADR-0061） | ○ |
 | `OUTBOX_WORKER_ENABLED` | 設定しない（常駐ワーカーは本番では使わない） | |
 
 - `RELAY_SECRET` と `RELAY_CLIENT_IP_HEADER` は両方設定する。片方だけ、または 32 バイト未満の値では API が起動しない。
   両方未設定でも起動するが、中継元を確かめず、利用者 IP も Worker のヘッダーから読まない（起動時に警告ログを出す）。
 - `RELAY_SECRET_PREVIOUS` は、`RELAY_SECRET` と同じシークレットの古いバージョンを割り当てる。
 - Secret Manager の無料枠は、アクティブなシークレットバージョン 6 つ・アクセス 1 万回／月。
-  秘密情報は中継元の秘密値を含めて 6 つで、無料枠にちょうど収まる。値の差し替え中は中継元の秘密値が 2 バージョンになり 7 つになる。
+  秘密情報は中継元の秘密値と `AUTH_WEBHOOK_SECRET` を含めて 7 つで、無料枠を 1 つ超える。値の差し替え中は中継元の秘密値が 2 バージョンになり 8 つになる。
   超過分はアクティブなバージョンごとに課金される（1 バージョンあたり $0.06/月）ため、差し替えを終えたら古いバージョンを無効化する。
 - `DB_MAX_OPEN_CONNS` は必ず設定する。未設定でも起動するが、接続数に上限がなくなる（起動時に警告ログを出す）。
   整数でない値・2 未満の値では起動しない。値は [Supabase](#supabase) の Pool Size から決める。
@@ -331,7 +333,7 @@ unset DATABASE_URL
 | `deploy/cloud-run/<環境>.yaml` | `GIN_MODE`・`DB_MAX_OPEN_CONNS`・`DB_AUTO_MIGRATE`・`RELAY_CLIENT_IP_HEADER`・`CORS_ALLOW_ORIGINS`・`WEB_BASE_URL`・`R2_PUBLIC_BASE_URL`・`VAPID_PUBLIC_KEY`・`VAPID_SUBJECT` |
 | GitHub Environments の変数 | 下の表 |
 | GitHub Environments のシークレット | `CLOUD_RUN_SERVICE`・`SCHEDULER_OIDC_AUDIENCE`（run.app の URL を組み立てられる値）、`CLOUDFLARE_API_TOKEN` |
-| Secret Manager（環境ごとのプロジェクト） | `DATABASE_URL`・`RELAY_SECRET`・`R2_ACCESS_KEY_ID`・`R2_SECRET_ACCESS_KEY`・`RESEND_API_KEY`・`VAPID_PRIVATE_KEY` |
+| Secret Manager（環境ごとのプロジェクト） | `DATABASE_URL`・`RELAY_SECRET`・`R2_ACCESS_KEY_ID`・`R2_SECRET_ACCESS_KEY`・`RESEND_API_KEY`・`VAPID_PRIVATE_KEY`・`AUTH_WEBHOOK_SECRET` |
 
 GitHub Environments（`staging`・`production`）の変数:
 
@@ -392,7 +394,7 @@ GitHub Environments（`staging`・`production`）の変数:
    値は環境ごとに別にする。`RELAY_SECRET` は `openssl rand -hex 32` で作り、Worker にも同じ値を入れる（手順 8）。
 
    ```bash
-   for name in DATABASE_URL RELAY_SECRET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY RESEND_API_KEY VAPID_PRIVATE_KEY; do
+   for name in DATABASE_URL RELAY_SECRET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY RESEND_API_KEY VAPID_PRIVATE_KEY AUTH_WEBHOOK_SECRET; do
      read -rs -p "${name}: " value; echo
      printf '%s' "$value" | gcloud secrets create "$name" --data-file=- --project "$PROJECT_ID"
      gcloud secrets add-iam-policy-binding "$name" --project "$PROJECT_ID" \
@@ -451,7 +453,8 @@ GitHub Environments（`staging`・`production`）の変数:
       --project "$PROJECT_ID" --limit 5 --freshness=10m --format='table(timestamp,httpRequest.status)'
     ```
 
-11. **確認**: [独自ドメイン経由の検証](#独自ドメイン経由の検証226)の表を確かめる。検証環境のドメインは `natueve-api-stg.natuportal.org`。
+11. **アカウント削除の通知**: Auth 用の Supabase プロジェクトにトリガーを入れる（[AccountDeletion.md](./AccountDeletion.md#初期設定環境ごとに-1-回)）。
+12. **確認**: [独自ドメイン経由の検証](#独自ドメイン経由の検証226)の表を確かめる。検証環境のドメインは `natueve-api-stg.natuportal.org`。
 
 ## 月額の試算
 

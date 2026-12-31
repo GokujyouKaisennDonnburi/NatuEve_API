@@ -209,6 +209,7 @@ func TestEventJoinServiceJoin(t *testing.T) {
 		wantConflict      bool
 		wantConflictCode  string // wantConflict=true のとき検証する ConflictError.Code
 		wantErr           bool
+		wantErrIs         error // wantErr=true のとき、nil でなければ errors.Is で検証する
 		// 正常系: レスポンスの全フィールドを検証する。
 		checkResp func(t *testing.T, resp model.JoinEventResponse)
 		// 正常系: repo に渡った EventMember の内容を検証する。
@@ -764,6 +765,14 @@ func TestEventJoinServiceJoin(t *testing.T) {
 			req:       validReq,
 			wantErr:   true,
 		},
+		{
+			name:      "異常: アカウントが削除済み（ErrAccountDeleted に変換）",
+			stub:      &stubEventJoinRepository{joinErr: fmtWrap(repository.ErrProfileDeleted)},
+			profileID: loggedInProfileID,
+			req:       validReq,
+			wantErr:   true,
+			wantErrIs: ErrAccountDeleted,
+		},
 	}
 
 	for _, tt := range tests {
@@ -794,6 +803,9 @@ func TestEventJoinServiceJoin(t *testing.T) {
 			case tt.wantErr:
 				if err == nil {
 					t.Fatal("エラーを期待したが nil だった")
+				}
+				if tt.wantErrIs != nil && !errors.Is(err, tt.wantErrIs) {
+					t.Errorf("error = %v, want %v", err, tt.wantErrIs)
 				}
 				return
 			}

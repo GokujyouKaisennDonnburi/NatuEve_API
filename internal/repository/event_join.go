@@ -124,6 +124,7 @@ type EventJoinRepository interface {
 	//   - ErrEventEnded: end_date 経過後（ADR-0029）
 	//   - ErrCategoryNotFound: 指定カテゴリがそのイベントの費用カテゴリに存在しない
 	//   - ErrDuplicateCategory: 同一カテゴリが内訳で重複している
+	//   - ErrProfileDeleted: ログイン中のアカウントが匿名化済み（ADR-0061）
 	Join(ctx context.Context, member *model.EventMember, notification model.JoinNotification) (JoinOutcome, error)
 
 	// ConfirmJoin は確認トークンで未確定（pending）の申込を確定する（ADR-0049）。
@@ -183,7 +184,7 @@ type EventJoinRepository interface {
 	Absence(ctx context.Context, eventID, profileID uuid.UUID, reason, detail, subject, body string) (time.Time, error)
 
 	// ListRecipients は指定した eventID に参加登録済みの宛先一覧を返す。
-	// 未確定（pending）の申込は含めない（ADR-0049）。
+	// 未確定（pending）の申込（ADR-0049）と、匿名化済みの申込（ADR-0061）は含めない。
 	ListRecipients(ctx context.Context, eventID uuid.UUID) ([]model.EventRecipient, error)
 
 	// ListMembers は指定 eventID の参加者一覧を作成日時の昇順で返す。
@@ -276,6 +277,20 @@ func (r *eventJoinPostgres) Join(
 	// end_date 経過後の申込は拒否する。end_date は NOT NULL のため NULL 判定は不要。
 	if time.Now().After(endDate) {
 		return "", fmt.Errorf("event %s: %w", member.EventID, ErrEventEnded)
+	}
+
+	// 匿名化済みのアカウントでは申し込めない（ADR-0061）。FOR SHARE で、実行中の匿名化と直列化する。
+	// プロフィールが無い場合は、この後の INSERT が FK 違反になる。
+	if member.ProfileID.Valid {
+		const lockProfile = `SELECT deleted_at IS NOT NULL FROM profiles WHERE id = $1 FOR SHARE`
+		var deleted bool
+		err := tx.QueryRowContext(ctx, lockProfile, member.ProfileID).Scan(&deleted)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", fmt.Errorf("lock profile: %w", err)
+		}
+		if deleted {
+			return "", fmt.Errorf("profile %s: %w", member.ProfileID.UUID, ErrProfileDeleted)
+		}
 	}
 
 	// 期限切れの未確定申込を同じイベントへの申込時に削除する（ADR-0049）。
@@ -1069,7 +1084,7 @@ func (r *eventJoinPostgres) Absence(
 }
 
 // ListRecipients は指定した eventID に参加登録済みの宛先一覧を返す。
-// 未確定（pending）の申込は通知対象に含めない（ADR-0049）。
+// 未確定（pending）の申込（ADR-0049）と、匿名化済みの申込（ADR-0061）は通知対象に含めない。
 func (r *eventJoinPostgres) ListRecipients(ctx context.Context, eventID uuid.UUID) ([]model.EventRecipient, error) {
 	// 参加登録順で返す（送信順を決定的にし、ログ・監査での追跡を容易にする）。
 	const query = `
@@ -1077,10 +1092,11 @@ func (r *eventJoinPostgres) ListRecipients(ctx context.Context, eventID uuid.UUI
 	FROM event_members
 	WHERE event_id = $1
 	AND status = 'confirmed'
+	AND NOT (starts_with(mail_address, $2) AND right(mail_address, length($3)) = $3)
 	ORDER BY created_at
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, eventID)
+	rows, err := r.db.QueryContext(ctx, query, eventID, model.DeletedEmailPrefix, model.DeletedEmailDomain)
 	if err != nil {
 		return nil, fmt.Errorf("list recipients: %w", err)
 	}

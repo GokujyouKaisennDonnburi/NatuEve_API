@@ -432,6 +432,23 @@ func TestNotificationOutboxWorker_ProcessOneOrganizer(t *testing.T) {
 		}
 	})
 
+	t.Run("正常: 主催者のアカウントが削除済みなら送信せず sent にする", func(t *testing.T) {
+		item := newOrganizerItem()
+		outboxRepo := &fakeOutboxRepo{}
+		eventRepo := &fakeWorkerEventRepo{organizerEmailErr: repository.ErrOrganizerDeleted}
+		mailer := &workerFakeMailer{}
+
+		w := NewNotificationOutboxWorker(outboxRepo, &fakeWorkerJoinRepo{}, eventRepo, mailer)
+		w.processOne(context.Background(), outboxRepo.claim(item))
+
+		if mailer.callCount != 0 {
+			t.Errorf("SendBatch call count = %d, want 0", mailer.callCount)
+		}
+		if len(outboxRepo.sentIDs) != 1 || outboxRepo.sentIDs[0] != item.ID {
+			t.Errorf("sentIDs = %v, want [%v]", outboxRepo.sentIDs, item.ID)
+		}
+	})
+
 	t.Run("異常: 主催者のメールアドレス解決に失敗したら送信せず pending のまま残る", func(t *testing.T) {
 		item := newOrganizerItem()
 		outboxRepo := &fakeOutboxRepo{}

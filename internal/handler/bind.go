@@ -7,7 +7,17 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/model"
+	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/service"
 )
+
+// writeAccountDeleted は err が service.ErrAccountDeleted なら 401 を書いて true を返す（ADR-0061）。
+func writeAccountDeleted(c *gin.Context, err error) bool {
+	if !errors.Is(err, service.ErrAccountDeleted) {
+		return false
+	}
+	c.JSON(http.StatusUnauthorized, model.NewErrorResponse("unauthorized", "このアカウントは削除されています"))
+	return true
+}
 
 // bindJSON はリクエストボディを dst へバインドし、エラー時はレスポンスを書いて false を返す。
 //

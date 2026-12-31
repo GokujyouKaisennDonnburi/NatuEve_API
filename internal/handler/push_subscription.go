@@ -68,6 +68,9 @@ func (h *PushSubscriptionHandler) Subscribe(c *gin.Context) {
 		DisplayName: authUser.DisplayName,
 		AvatarURL:   authUser.AvatarURL,
 	}); err != nil {
+		if writeAccountDeleted(c, err) {
+			return
+		}
 		slog.Error("プロフィールの取得に失敗しました", slog.Any("error", err))
 		c.JSON(http.StatusInternalServerError, model.NewErrorResponse("internal_error", "プロフィールの取得に失敗しました"))
 		return
