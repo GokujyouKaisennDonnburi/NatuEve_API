@@ -46,6 +46,9 @@ func (h *UserHandler) GetMe(c *gin.Context) {
 		Description: authUser.Description,
 	})
 	if err != nil {
+		if writeAccountDeleted(c, err) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, model.NewErrorResponse(
 			"internal_error",
 			"プロフィールの取得に失敗しました",

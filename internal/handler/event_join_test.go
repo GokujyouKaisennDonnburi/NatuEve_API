@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/middleware"
 	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/model"
 	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/repository"
 	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/service"
@@ -178,6 +179,39 @@ func (s *stubEventJoinService) GetMyApplication(
 
 func (s *stubEventJoinService) ListMembers(context.Context, string, string) (model.EventMemberListResponse, error) {
 	panic("not implemented in handler test stub")
+}
+
+// TestAccountDeletedReturnsUnauthorized は、ミドルウェアの確認の後にアカウントが削除された場合も 401 を返すことを検証する（ADR-0061）。
+func TestAccountDeletedReturnsUnauthorized(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	profileSvc := service.NewProfileService(&stubPushProfileRepo{err: repository.ErrProfileDeleted})
+	eventHandler := NewEventHandler(nil, nil, profileSvc, &stubEventJoinService{joinErr: service.ErrAccountDeleted})
+	tests := []struct {
+		name    string
+		handler gin.HandlerFunc
+	}{
+		{name: "本人プロフィール取得", handler: NewUserHandler(profileSvc).GetMe},
+		{name: "イベント投稿", handler: eventHandler.Create},
+		{name: "参加申込", handler: eventHandler.Join},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := gin.New()
+			r.Use(func(c *gin.Context) {
+				c.Set("authUser", middleware.AuthUser{ID: uuid.NewString()})
+			})
+			r.POST("/:id", tt.handler)
+
+			req := httptest.NewRequest(http.MethodPost, "/"+uuid.NewString(), strings.NewReader("{}"))
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+
+			if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), `"code":"unauthorized"`) {
+				t.Errorf("status = %d, body = %s, want 401 unauthorized", w.Code, w.Body.String())
+			}
+		})
+	}
 }
 
 func TestEventHandler_ConfirmJoin(t *testing.T) {

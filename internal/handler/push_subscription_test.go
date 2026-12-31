@@ -92,6 +92,7 @@ func TestPushSubscriptionHandler(t *testing.T) {
 		{name: "登録: expirationTime の型不正", path: subscribePath, body: strings.Replace(testPushSubscribeBody, "null", `"x"`, 1), loggedIn: true, wantStatus: 400, wantCode: "invalid_request"},
 		{name: "登録: JSON 不正", path: subscribePath, body: `{"endpoint":`, loggedIn: true, wantStatus: 400, wantCode: "invalid_request"},
 		{name: "登録: プロフィール作成失敗", path: subscribePath, body: testPushSubscribeBody, loggedIn: true, profileErr: errors.New("private database error"), wantStatus: 500, wantCode: "internal_error"},
+		{name: "登録: アカウントが削除済み", path: subscribePath, body: testPushSubscribeBody, loggedIn: true, profileErr: repository.ErrProfileDeleted, wantStatus: 401, wantCode: "unauthorized"},
 		{name: "登録: DB 失敗", path: subscribePath, body: testPushSubscribeBody, loggedIn: true, repoErr: errors.New("private database error"), wantStatus: 500, wantCode: "internal_error", wantUpserts: 1},
 		{name: "解除", path: unsubscribePath, body: unsubscribeBody, loggedIn: true, wantStatus: 204, wantDeletes: 1},
 		{name: "解除: 許可リスト外でも 204", path: unsubscribePath, body: `{"endpoint":"https://example.com/push"}`, loggedIn: true, wantStatus: 204, wantDeletes: 1},

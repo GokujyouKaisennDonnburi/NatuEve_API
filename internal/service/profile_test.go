@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/model"
+	"github.com/GokujyouKaisennDonnburi/NatuEve_API/internal/repository"
 )
 
 // stubProfileRepository は ProfileRepository のテスト用スタブ。
@@ -53,9 +54,11 @@ func TestProfileServiceGetOrCreate(t *testing.T) {
 		name      string
 		upsertErr error
 		wantErr   bool
+		wantErrIs error // nil でなければ errors.Is で検証する
 	}{
 		{name: "正常: Upsert が呼ばれプロフィールを返す", upsertErr: nil, wantErr: false},
 		{name: "異常: Upsert のエラーが伝播する", upsertErr: errors.New("db error"), wantErr: true},
+		{name: "異常: アカウントが削除済み", upsertErr: fmtWrap(repository.ErrProfileDeleted), wantErr: true, wantErrIs: ErrAccountDeleted},
 	}
 
 	for _, tt := range tests {
@@ -71,6 +74,9 @@ func TestProfileServiceGetOrCreate(t *testing.T) {
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("エラーを期待したが nil だった")
+				}
+				if tt.wantErrIs != nil && !errors.Is(err, tt.wantErrIs) {
+					t.Errorf("error = %v, want %v", err, tt.wantErrIs)
 				}
 				return
 			}
@@ -96,6 +102,7 @@ func TestProfileServiceUpdateMyProfile(t *testing.T) {
 		getErr          error
 		updateErr       error
 		wantErr         bool
+		wantErrIs       error // nil でなければ errors.Is で検証する
 		wantValErr      bool
 		wantDisplayName string
 		wantDescription string
@@ -142,6 +149,13 @@ func TestProfileServiceUpdateMyProfile(t *testing.T) {
 			updateErr: errors.New("db error"),
 			wantErr:   true,
 		},
+		{
+			name:      "異常: 更新する直前にアカウントが削除された",
+			req:       model.UpdateProfileRequest{DisplayName: strptr("new name")},
+			updateErr: repository.ErrProfileNotFound,
+			wantErr:   true,
+			wantErrIs: ErrProfileNotFound,
+		},
 	}
 
 	for _, tt := range tests {
@@ -168,6 +182,9 @@ func TestProfileServiceUpdateMyProfile(t *testing.T) {
 				}
 				if got != nil {
 					t.Fatalf("エラー時は結果は nil の想定です")
+				}
+				if tt.wantErrIs != nil && !errors.Is(err, tt.wantErrIs) {
+					t.Errorf("error = %v, want %v", err, tt.wantErrIs)
 				}
 				if tt.wantValErr {
 					_ = assertValidationError(t, err)

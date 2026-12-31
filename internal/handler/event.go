@@ -158,6 +158,9 @@ func (h *EventHandler) Create(c *gin.Context) {
 		AvatarURL:   authUser.AvatarURL,
 	})
 	if err != nil {
+		if writeAccountDeleted(c, err) {
+			return
+		}
 		c.JSON(http.StatusInternalServerError, model.NewErrorResponse("internal_error", "プロフィールの取得に失敗しました"))
 		return
 	}
